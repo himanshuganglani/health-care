@@ -2,71 +2,45 @@
 
 ## Local development
 
-From the repository root:
+The API requires PostgreSQL. Create `.env` from `.env.example`, replace `OTP_HMAC_PEPPER` with a random value of at least 32 characters, and configure `DATABASE_URL`. With a database running:
 
 ```bash
 npm install
+npx prisma migrate deploy
+npm run prisma:seed
 npm run dev
 ```
 
-`npm run dev` starts `tsx watch server/main.ts` with `DEMO_EMAIL_INBOX=true` and Next.js on port 3000. The API defaults to port 4000. Next rewrites `/api/*` to `127.0.0.1:4000`. Open `http://localhost:3000`; Swagger is at `http://localhost:4000/docs`.
-
-The API uses in-memory data. Restarting it resets demo changes. Use only fictional demo data.
-
-## Environment variables
-
-| Variable | Example/default | Actual use |
-|---|---|---|
-| `API_PORT` | 4000 | API listen port |
-| `DEMO_EMAIL_INBOX` | `true` in npm dev | Enables fixed demo login OTP response |
-| `OTP_HMAC_PEPPER` | replace-me example | HMAC pepper; source has demo fallback |
-| `DATABASE_URL` | local PostgreSQL URL | Present in example/Prisma schema; not consumed by API |
-| `REDIS_URL` | local Redis URL | Example only; no client use |
-| `KAFKA_BROKER` | localhost:9092 | Example only; no client use |
-| `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY` | local values | Example only; no client use |
-| `DEMO_SMS_INBOX` | false/Compose true | No SMS delivery implementation |
-| `AI_API_KEY` | empty | Only used to set a boolean fallback in a static response; no AI request |
-| `NEXT_PUBLIC_API_URL` | localhost:4000 in Compose | Set by Compose but not referenced by `next.config.mjs` |
+`npm run dev` starts the API with `DEMO_EMAIL_INBOX=true` and Next.js on port 3000. The API defaults to port 4000; Next rewrites `/api/*` to it. Prisma persists core app data in PostgreSQL.
 
 ## Docker Compose
 
-`docker-compose.yml` declares PostgreSQL 16, Redis 7, Kafka 3.8, MinIO, API, web, Prometheus, and Grafana. Compose startup does not run Prisma migrations. `depends_on` does not wait for service health. The API does not connect to these dependencies.
+Run `cp .env.example .env`, replace the placeholder OTP pepper, then `docker compose up --build`. Compose waits for the PostgreSQL health check. The API container runs `prisma migrate deploy` and the idempotent demo seed before starting. The web image builds its Next.js rewrite with `INTERNAL_API_URL=http://api:4000`; requests from the web container do not target its own `127.0.0.1`.
 
-The web Next.js rewrite targets `127.0.0.1:4000`; inside the web container this is the web container, not the API service. Consequently, the current Compose configuration is not verified as an end-to-end working deployment. Compose also does not configure a functioning email/SMS delivery adapter.
+Compose exposes the web app on port 3000 and API/Swagger on port 4000. Redis, Kafka, MinIO, Prometheus, and Grafana are declared as auxiliary services, but the running API does not connect to Redis/Kafka/MinIO. Do not infer use from their presence in Compose.
 
-### Deployment topology in repository
+The API's Compose email adapter is explicitly demo-only and sends no email. To use the configured HTTP provider, disable demo mode and supply the email provider URL, key, and sender in the API environment.
+
+## Topology
 
 ```mermaid
-flowchart TB
-  subgraph Local["Local npm run dev"]
-    Browser1[Browser] --> Next1[Next.js :3000]
-    Next1 -->|rewrite to 127.0.0.1:4000| API1[NestJS :4000]
-    API1 --> Memory1[(Process memory)]
-  end
-  subgraph Compose["Docker Compose scaffold"]
-    Browser2[Browser] --> Web[Web container :3000]
-    Web -. 127.0.0.1 resolves inside web container .-> API2[API container :4000]
-    API2 --> Memory2[(Process memory)]
-    API2 -. not connected .-> DB[(PostgreSQL)]
-    API2 -. not connected .-> Redis[(Redis)]
-    API2 -. not connected .-> Kafka[(Kafka)]
-    API2 -. not connected .-> MinIO[(MinIO)]
-  end
-  subgraph Kubernetes["Kubernetes manifest"]
-    Ingress --> Service[API service]
-    Service --> ReplicaA[API replica A]
-    Service --> ReplicaB[API replica B]
-    ReplicaA --> MemoryA[(Private memory A)]
-    ReplicaB --> MemoryB[(Private memory B)]
-  end
+flowchart LR
+  Browser --> Next["Next.js :3000"]
+  Next -->|rewrite /api to api:4000 in Compose| API["NestJS API :4000"]
+  API -->|Prisma PostgreSQL adapter| DB[(PostgreSQL)]
+  API --> Email["Optional configured HTTP email provider"]
+  API --> Outbox[(PostgreSQL outbox)]
+  Outbox -. no dispatcher .-> Notifications["Approval/revocation/correction notifications"]
 ```
 
-## Containers and Kubernetes
+## Container and Kubernetes status
 
-`Dockerfile.api` compiles the API and runs `dist-server/server/main.js`. `Dockerfile.web` builds and runs Next. The Kubernetes manifest deploys two API replicas, a service, and an ingress; it has probes and CPU/memory requests/limits but no web deployment, database, cache, broker, object storage, PVC, TLS, or Secret resource. Ingress sends all paths to the API service.
+`Dockerfile.api` compiles the API and runs migrations/seeding before the API process. `Dockerfile.web` builds Next with the service DNS target for the API. Compose configuration parses successfully.
 
-The two API replicas have isolated in-memory state and therefore cannot provide consistent requests/consent. Kubernetes manifests are scaffolding, not production readiness.
+The Kubernetes manifests are not updated to include PostgreSQL, migration jobs, secrets, or the web tier. Do not deploy the current API image to that manifest and expect it to run.
 
-## Operations that remain to be designed
+## Validation status and operational gaps
 
-Secure environment-specific configuration, secrets injection, migrations, TLS and network policy, durable database, backup/restore drills, private object storage, deployment rollback, resource sizing, readiness checks against actual dependencies, and disaster recovery are not implemented.
+The local Compose images built; PostgreSQL migration and seed completed; API readiness returned 200; and login plus a scripted consent/revoke flow passed through the web-to-API route. A separate Next.js dev server on port 3000 also successfully proxied login. Automated browser testing, container restart persistence, and production deployment have not been verified.
+
+Production deployment still needs TLS and origin policy, secret manager integration, backups/restore tests, production database credentials/roles, migration rollout strategy, background outbox dispatch, alerting, and a verified deployment topology. Only fictional seed data is suitable for the current prototype.

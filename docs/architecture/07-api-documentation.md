@@ -2,84 +2,95 @@
 
 ## Conventions and authentication
 
-The NestJS app listens on `API_PORT` (default 4000); Next.js rewrites `/api/*` to it. Swagger UI is mounted at `/docs`. JSON shapes below are inferred from inline controller TypeScript and current responses; there are no class-validator DTOs or global validation pipe.
+The NestJS API listens on `API_PORT` (default 4000); Next.js rewrites `/api/*` to it. Swagger UI is at `/docs`. Protected routes require the `sehatlink_session` HttpOnly cookie issued by login. The API stores only a SHA-256 hash of the opaque session token. Client-supplied identity headers are not used.
 
-Authentication is inconsistent: `x-demo-user-id` is accepted on selected routes and resolved against hard-coded users. It is not a signed session. Routes marked **none** do not check an actor. A browser login response token is not validated by these routes.
+The current controller performs manual request validation; it does not install a global `ValidationPipe` or use class-validator DTOs. Error responses use NestJS HTTP exceptions. Public routes are health checks, login/OTP, and adapter status; application routes require a live persisted session.
 
 ## Route inventory
 
-| Method and path | Purpose / request | Auth and current behavior |
+| Method and path | Purpose / request | Authentication and authorization |
 |---|---|---|
-| `GET /health` | Liveness JSON | None |
-| `GET /health/ready` | Static dependency-status JSON | None; does not probe dependencies |
-| `GET /metrics` | Prometheus metrics | None |
-| `POST /auth/login` | `{username,password}` | None; compares in-memory demo credentials |
-| `POST /auth/passwordless/send-otp` | `{email}` | None; in-memory login OTP challenge; demo OTP may be returned |
-| `POST /auth/passwordless/verify-otp` | `{email,otp}` | None; challenge check then returns demo token/user |
-| `GET /patients` | Returns all in-memory patients | Optional `x-demo-role` enum check only; no auth |
-| `GET /patients/:id` | ID or exact full-name lookup | None; 404 no match, 409 duplicate name |
-| `GET /patients/:id/records` | Patient timeline | `x-demo-user-id`; patient role and matching patient ID required |
-| `POST /patients` | `{name,age,location,phone,email?}` | None; minimal required name/location |
-| `POST /consultations` | `{patientId,title,summary,clinician}` | None; appends record |
-| `POST /prescriptions` | `{patientId,title,summary,clinician}` | None; appends medication record |
-| `POST /lab-reports` | `{patientId,title,summary,clinician}` | None; appends lab record; no file upload |
-| `POST /records/:id/correction-request` | `{reason,proposedTitle?,proposedSummary?}` | Demo actor; doctor/lab and original-author ID required |
-| `POST /incidents` | `{recordId,category,description}` | Demo actor required; creates in-memory incident |
-| `POST /access-requests` | patient, requester, clinic, purpose, optional IDs/categories/date/duration | Demo actor must be matching doctor/requester/clinic; requires patient and scope |
-| `GET /access-requests` | Current actor's requests | Demo actor; patient sees own, doctor sees own |
-| `GET /patients/:id/access-requests` | Patient request list | Patient actor must own ID |
-| `POST /access-requests/:id/approve` | `{recordIds?}` | Patient actor must own request; pending only; validates selected IDs and scope |
-| `POST /access-requests/:id/reject` | No body | Patient actor must own request; no pending-state guard |
-| `POST /consents/:id/revoke` | No body | Patient actor must own request; marks revoked |
-| `GET /shared-records/:consentId` | Shared records | Demo doctor actor; policy checks requester/clinic/scope/expiry/purpose; `x-purpose` defaults to stored purpose |
-| `GET /patients/:id/access-history` | Audit entries filtered by patient | None |
-| `GET /audit` | All audit entries | None |
-| `GET /ai/summary/:patientId` | Static summary-like response | None; derives from in-memory records plus hard-coded highlights |
-| `GET /abdm/status` | Adapter connection status | None; reports demo adapter and no sandbox connection |
+| `GET /health` | Liveness JSON | Public |
+| `GET /health/ready` | PostgreSQL readiness probe | Public; executes `SELECT 1` |
+| `GET /metrics` | Prometheus metrics | Public |
+| `POST /auth/login` | `{username,password}` | Public; verifies bcrypt hash and issues cookie |
+| `POST /auth/passwordless/send-otp` | `{email}` | Public; verified account only, HMAC challenge, expiry and rate limit |
+| `POST /auth/passwordless/verify-otp` | `{email,otp}` | Public; one-time verification then session cookie |
+| `GET /auth/session` | Current user and active clinic memberships | Session required |
+| `POST /auth/logout` | Revoke current session | Session required |
+| `GET /patients` | Own patient profile only | Patient session |
+| `GET /patients/:id` | ID or exact full-name search; returns ID/name only | Patient may read own identity; active doctor/provider membership for search |
+| `GET /patients/:id/records` | Current timeline and versions | Matching patient session only |
+| `POST /patients` | `{name,age,location,email?}` | Active clinic member; does not create medical records |
+| `POST /consultations` | `{patientId,title,summary,clinicId?}` | Doctor with active clinic and professional membership |
+| `POST /prescriptions` | `{patientId,title,summary,clinicId?}` | Doctor with active clinic and professional membership |
+| `POST /lab-reports` | `{patientId,title,summary,clinicId?}` | Lab with active clinic and professional membership |
+| `POST /access-requests` | patient, clinic, purpose, categories, optional record date range and duration | Doctor; server derives requester identity and checks current clinic membership |
+| `GET /access-requests` | Current patient's or doctor's requests | Patient sees own; doctor sees own |
+| `GET /patients/:id/access-requests` | Patient request list | Matching patient session |
+| `POST /access-requests/:id/approve` | `{recordIds:[...]}` | Matching patient; pending request only; exact selected records are persisted as a grant |
+| `POST /access-requests/:id/reject` | No body | Matching patient; pending request only |
+| `POST /consents/:id/revoke` | No body | Matching patient; revocation read from PostgreSQL on later reads |
+| `GET /shared-records/:consentId` | Current authorized records | Doctor; active membership, requester, clinic, purpose, time window and exact record scope are checked |
+| `GET /shared-records/:consentId/records/:recordId/versions` | Provenance and version history | Same authorization as shared record read; record must be in grant |
+| `GET /patients/:id/corrections` | Patient correction history | Matching patient session |
+| `POST /records/:id/correction-request` | `{reason,proposedTitle?,proposedSummary?}` | Responsible doctor/lab author with active membership; creates a new version |
+| `POST /incidents` | `{recordId,category,description,consentId?,purpose?}` | Patient owner, responsible author, or doctor with a current exact-record grant |
+| `PATCH /incidents/:id/resolve` | `{status,resolutionNotes}` | Responsible provider with active membership |
+| `GET /patients/:id/access-history` | Patient's audit entries | Matching patient session |
+| `GET /audit` | Current patient's audit entries | Patient session |
+| `GET /abdm/status` | Adapter connection status | Public; reports no external sandbox connection |
 
-For exact validation and control flow, see routes in `server/main.ts` and [consent design](08-consent-and-privacy.md).
+Clinic users can register patient profiles; labs can create laboratory reports. Neither clinic nor lab roles can read patient timelines through search. The removed AI summary endpoint must not be reintroduced without the same record authorization checks.
 
 ## Representative requests
+
+After signing in, use the browser's session cookie. Do not send a demo identity header.
 
 ```http
 POST /access-requests
 Content-Type: application/json
-x-demo-user-id: demo-doctor-b
+Cookie: sehatlink_session=<opaque-session-cookie>
 ```
 
 ```json
 {
   "patientId": "SL-10024",
-  "requesterId": "doctor-b",
-  "requesterName": "Dr. Meera Kapoor",
   "clinicId": "clinic-b",
-  "clinicName": "Central Care Jaipur",
   "purpose": "Second opinion",
-  "categories": ["GENERAL", "LABORATORY"],
+  "categories": ["GENERAL", "LABORATORY", "MEDICATION"],
+  "recordFrom": "2026-01-01",
+  "recordThrough": "2026-12-31",
   "durationHours": 24
 }
 ```
 
-The response contains a generated request ID, `PENDING` status, scope and `notification: "IN_APP_DEMO"`. It does not mean an email/SMS was delivered.
+The response has `PENDING` status and a notification status. Possible request-email statuses include `EMAIL_CONFIRMED`, `DEMO_ONLY_NO_EMAIL_SENT`, `NO_VERIFIED_EMAIL`, and `EMAIL_DELIVERY_FAILED`. A `DEMO_ONLY` status never means email was sent.
+
+The patient reviews the request in the portal and selects exact record IDs from their own timeline:
 
 ```http
 POST /access-requests/{requestId}/approve
 Content-Type: application/json
-x-demo-user-id: demo-patient-1
+Cookie: sehatlink_session=<patient-session-cookie>
 ```
 
 ```json
 {"recordIds":["rec-003"]}
 ```
 
-Approval response is the updated in-memory request (`ACTIVE`) with the explicitly selected record IDs and categories cleared.
+Approval and creation of the grant/record-scope rows occur in one database transaction. Sensitive records are included only as individually selected record IDs. OTP verification is an authentication action; it does not approve any access request.
 
-## Errors, idempotency and limits
+For a doctor shared read, send the exact stored purpose in `x-purpose`. A mismatch, expired/revoked grant, wrong requester or inactive clinic membership denies access. The API has no Redis record-read cache.
 
-Observed statuses include 400 for missing/invalid scope, 401 for missing authentication on selected routes, 403 for role/scope denial, 404 for absent patient/request, 409 for duplicate full-name match or non-pending approval, 410 for expired login OTP, and 429 for OTP attempt ceiling. Not every route is consistent.
+## OTP and email behavior
 
-No idempotency keys, general API rate limiting, documented pagination, request-size policy, or durable transaction are present. Login OTP has a per-challenge five-attempt ceiling, but no sender/IP rate limiter.
+Login OTP challenges are separate from consent and use secure random codes, HMAC hashing with `OTP_HMAC_PEPPER`, a five-minute expiry, up to five attempts, and a database-backed send limit of five requests per 15 minutes. OTP values are not audited. With `DEMO_EMAIL_INBOX=true`, the API returns a random test code to the demo UI and explicitly reports `DEMO_ONLY`; no email is sent.
 
-## OpenAPI limitations
+Production email requires `DEMO_EMAIL_INBOX=false`, `EMAIL_PROVIDER_URL`, `EMAIL_PROVIDER_API_KEY`, and `EMAIL_FROM`. A successful provider response must contain JSON `{ "accepted": true }` before the API reports confirmed delivery. There is no SMS adapter. Access-request emails go only to a patient email marked verified.
 
-Swagger is configured at `/docs`, but source DTOs and response schemas are not comprehensively annotated. Validate the generated document against controller behavior before treating it as a stable external contract.
+## Errors and limits
+
+Expected statuses include 400 for malformed scope/input, 401 for missing/invalid session or OTP, 403 for role/scope denial, 404 for absent patient/request/grant, 409 for ambiguous name or invalid state transition, and 429 for OTP limits. Not all edge cases have a shared error DTO.
+
+The API enforces OTP send/attempt limits but does not yet include a general HTTP rate limit, request idempotency keys, pagination, a background outbox dispatcher, or full OpenAPI DTO annotations. Treat Swagger as a development reference, not a versioned external contract.

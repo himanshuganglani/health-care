@@ -1,49 +1,49 @@
 # Service Architecture
 
-## Service inventory
+## Runtime units
 
-| Runtime unit | Responsibility | Owns data | Dependencies | Current state |
+| Runtime unit | Responsibility | Owns data | Dependencies | State |
 |---|---|---|---|---|
-| Next.js web (`web` in Compose) | Patient, doctor, clinic, lab pages | Browser state only | NestJS over `/api` rewrite | Runs on port 3000 |
-| NestJS API (`server/main.ts`) | Login, patient, record, consent, correction, incident, AI/ABDM status routes | In-memory singleton-like controller store | Node process only | Runs on port 4000 |
-| PostgreSQL | Intended durable data store | None in current API runtime | Docker Compose only | Container scaffold; Prisma schema not wired |
-| Redis | Intended cache | None | Docker Compose only | No Redis client use |
-| Kafka | Intended event broker | None | Docker Compose only | No producer, consumer, topic or worker |
-| MinIO | Intended object storage | None | Docker Compose only | No upload or storage client |
-| Prometheus | Scrapes configured API target | Metrics | API `/metrics` | Configured; API has Prometheus client |
-| Grafana | Dashboard container | Grafana volume | None documented | No dashboard provisioning found |
+| Next.js web | Patient, doctor, clinic, lab, login portals | Browser UI state | NestJS through `/api` rewrite | Runs on port 3000 |
+| NestJS API | Auth/session, patient lookup, medical records, consent, correction, incident and audit routes | No domain state in process | PostgreSQL through Prisma | Runs on port 4000 |
+| PostgreSQL | Users, sessions, memberships, records/versions, consent, audit, outbox | Authoritative app data | Prisma PostgreSQL adapter | Local Compose migration, seed and flow smoke-test succeeded |
+| Email provider adapter | Login OTP and verified patient access-request email | Provider-owned delivery | Configured HTTP endpoint | Demo adapter by default; real provider optional |
+| Prometheus | Scrapes API metrics | Metrics time series | `/metrics` | Compose scrape target configured |
+| Grafana | Dashboard UI | Grafana volume | Prometheus is not provisioned automatically | Scaffold |
+| Redis, Kafka, MinIO | Optional future services | None in API runtime | Compose dependencies only | Not connected to API code |
 
-These are deployment artifacts, not independent code services. No API gateway, background worker, event consumer, or external provider adapter was found.
+There is no background outbox dispatcher, Kafka producer/consumer, document upload service, or external ABDM/FHIR adapter.
 
-## Ownership and communication
+## Technology stack
 
-The NestJS process owns all mutable demo data and synchronously serves HTTP. The web app is the only implemented client. The Prisma schema expresses intended PostgreSQL ownership but no repository/service uses `PrismaClient`. No Kafka communication or database ownership boundaries exist at runtime.
+| Layer | Technology | Runtime use |
+|---|---|---|
+| Web | Next.js `^15.5.31`, React `^19.3.1`, TypeScript `^5.9.3` | Portal pages and server rewrite |
+| API | NestJS `^11.2.13`, Express `^5.3.0`, Node.js | Controllers, lifecycle, global session guard |
+| UI | Tailwind CSS `^3.4.19`, global CSS, lucide-react `^1.93.0` | Portal styling/icons |
+| Authentication | bcryptjs, Node `crypto`, HttpOnly cookie | Password hash verification, OTP HMAC, opaque session token |
+| Data | Prisma Client/CLI `^7.10.1`, `@prisma/adapter-pg`, PostgreSQL `pg` | Persistent database reads/writes and migration |
+| Email | Native `fetch` provider adapter | Provider-confirmed HTTP delivery; demo sends no messages |
+| Metrics/docs | prom-client, Prometheus, Nest Swagger, Helmet | Metrics, API docs, security headers |
+| Tests | Jest, ts-jest | Policy, search, mocked session/controller authorization |
+| Containers | Dockerfiles and Compose | Migration/seed/API startup and web-to-API service routing |
 
-## Failure isolation and scaling
+Package or Compose presence alone does not mean a component is used. Redis/Kafka/MinIO dependencies and services are not used in runtime logic.
 
-The frontend and API are separate processes, but API domain modules are not separate failure domains. API replicas have independent memory; the Kubernetes manifest's two replicas would diverge and lose grants on restart. Redis is not the consent authority and does not participate in reads. There is no outbox publisher, consumer idempotency, or provider retry.
+## Request and data flow
 
-## Current versus target
+The browser sends same-origin `/api/*` requests through Next.js to NestJS. A global guard resolves the HttpOnly session cookie against PostgreSQL and attaches the database user. The API then verifies role and current clinic membership as required. Medical record reads load the current consent grant and exact grant-record rows from PostgreSQL; no in-memory identity or Redis consent state participates.
 
-**Current:** one Next.js app, one NestJS app, one in-process store, synchronous REST-like calls.
+Consent decisions and important clinical mutations use Prisma transactions. The same transactions write audit/outbox entries where applicable. Request-email delivery is attempted directly after a request transaction; approval, revocation, and correction outbox events currently have no dispatcher.
 
-**Target proposal:** retain a modular API until domain load/ownership justifies extraction; connect PostgreSQL as the source of truth, a transactional outbox to Kafka for asynchronous notifications, private object storage for documents, and Redis only for reconstructible cache. Keep consent decisions in the authoritative database and check them at record-read time. These are recommendations, not existing design decisions.
+## Deployment and failure boundaries
 
-## Service dependency view
+Compose runs PostgreSQL health check, migration deployment, seed, API, and web. The Next.js rewrite targets `http://api:4000` in the Compose build, and `127.0.0.1:4000` for local development. PostgreSQL errors fail protected reads/writes; the app does not fall back to in-memory consent.
 
-```mermaid
-flowchart LR
-  Browser --> Web[Next.js]
-  Web -->|HTTP rewrite| API[NestJS]
-  API --> Store[In-memory arrays and Maps]
-  API -. no client configured .-> DB[(PostgreSQL container)]
-  API -. no client configured .-> Redis[(Redis container)]
-  API -. no producer or consumer .-> Kafka[(Kafka container)]
-  API -. no storage client .-> MinIO[(MinIO container)]
-  Prometheus -->|scrape /metrics| API
-  Grafana -. no dashboard provisioning found .-> Prometheus
-```
+The Kubernetes manifests are not updated with PostgreSQL, secrets or a migration job and cannot run the current API image as-is. Local Compose images, migration/seed startup, health and a scripted flow were exercised; deployment and restart behavior remain unverified.
 
-## Scaling strategy (proposed)
+## Current versus future
 
-First make API state durable and stateless across replicas, then measure query and notification load. Partition large data by tenant/patient only after measured need and a reviewed privacy model. Do not horizontally scale the current in-memory API.
+**Current:** Next.js web, one modular NestJS API, PostgreSQL/Prisma persistence, cookie sessions, direct provider-email adapter, synchronous requests.
+
+**Future proposal:** background transactional-outbox dispatcher, purpose-built attachment storage, optional event broker after requirements are established, and stronger deployment isolation. These must not make cache or event delivery authoritative for consent.

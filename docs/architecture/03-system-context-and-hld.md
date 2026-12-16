@@ -4,78 +4,65 @@
 
 ```mermaid
 flowchart LR
-  Patient[Patient user] --> Browser[Browser]
-  Doctor[Doctor user] --> Browser
-  Clinic[Clinic user] --> Browser
-  Lab[Laboratory user] --> Browser
+  Patient[Patient] --> Browser
+  Doctor[Doctor] --> Browser
+  Clinic[Clinic staff] --> Browser
+  Lab[Laboratory staff] --> Browser
   Browser --> Next[Next.js web app]
-  Next -->|/api rewrite| API[NestJS API]
-  API --> Store[(In-memory process state)]
-  API --> Swagger[Swagger UI]
-  API --> Prom[Prometheus metrics endpoint]
+  Next -->|same-origin /api rewrite| API[NestJS API]
+  API -->|Prisma PostgreSQL adapter| DB[(PostgreSQL)]
+  API --> Email[Optional configured HTTP email provider]
+  API --> Metrics[Prometheus metrics endpoint]
 ```
 
-The browser pages are in `app/`; `next.config.mjs` rewrites `/api/*` to `http://127.0.0.1:4000/*`. NestJS is one application/controller in `server/main.ts`. There is no API gateway or independently deployable domain service in source.
+The web pages are in `app/`; `next.config.mjs` rewrites `/api/*` to the NestJS API. In Compose the rewrite targets `http://api:4000`; in local development it defaults to `http://127.0.0.1:4000`. The NestJS application is one API process with a global session guard and one controller.
 
-## External systems and trust boundaries
+## Trust boundaries
 
 | Boundary | Current state |
 |---|---|
-| User ↔ browser | Local UI; identity is hard-coded into requests, not a secure session |
-| Next.js ↔ NestJS | Local HTTP rewrite; CORS allows localhost origins |
-| API ↔ database/cache/broker/object store | No runtime client connection found |
-| API ↔ email/SMS/ABDM/AI | No live provider connection found |
-| Operator ↔ metrics | Prometheus-formatted metrics endpoint; scrape config exists |
+| Browser ↔ API | HttpOnly/SameSite session cookie; identity headers are ignored |
+| API ↔ PostgreSQL | Prisma adapter; source of truth for sessions, memberships, consent, records and audit |
+| API ↔ email | Optional HTTP provider; requires configured credentials and explicit provider acceptance |
+| API ↔ Redis/Kafka/MinIO | No application client/read path |
+| Operator ↔ metrics | Prometheus-formatted `/metrics`; no route-specific security policy |
 
-The Compose file starts PostgreSQL, Redis, Kafka, MinIO, Prometheus, and Grafana, but the API does not connect to these services. The target trust boundaries for those systems are proposals, not the current data path.
-
-## Current high-level components
+## High-level component view
 
 ```mermaid
 flowchart TB
   subgraph Web["Next.js application"]
-    Login["Login page"]
+    Login["Login and passwordless UI"]
     Patient["Patient portal"]
     Doctor["Doctor portal"]
     Clinic["Clinic portal"]
     Lab["Lab portal"]
   end
-  subgraph API["One NestJS process"]
+  subgraph API["NestJS application"]
+    Guard["SessionAuthGuard"]
     Controller["SehatLinkController"]
-    Store["SehatLinkStore: arrays, Maps"]
-    Policy["authorizeRecordRead / correction helper"]
-    Controller --> Store
+    Policy["authorizeRecordRead"]
+    Prisma["PrismaService"]
+    Guard --> Controller
     Controller --> Policy
+    Controller --> Prisma
   end
-  Login --> Controller
-  Patient --> Controller
-  Doctor --> Controller
-  Clinic --> Controller
-  Lab --> Controller
+  DB[(PostgreSQL)] --> Prisma
+  Login --> Guard
+  Patient --> Guard
+  Doctor --> Guard
+  Clinic --> Guard
+  Lab --> Guard
 ```
 
-## Communication and data ownership
+## Data ownership and communication
 
-HTTP request/response is the only implemented application communication pattern. `SehatLinkStore` owns live demo users, patients, records, requests, audit entries, corrections, incidents, OTP challenges, and a Map used as a nominal cache. Restarting the process discards this state. There is no database transaction, asynchronous event, or durable owner service.
+The browser uses HTTP request/response. PostgreSQL owns persistent user/session/membership, patient, medical-record/version, request/grant, audit, correction, incident, and outbox state. Important state changes use transactions. Access checks are performed from database state on each record read; the API does not fall back to in-memory consent.
 
-## Deployment overview
+The outbox table is written by selected workflows, but no publisher/worker exists. Approval, revocation, and correction outbox events are not evidence of delivered notification. Demo email sends no mail.
 
-Local development runs Next.js on port 3000 and the API on port 4000 (`package.json`). Docker Compose adds support-service containers. Kubernetes contains an API deployment/service/ingress but no web deployment or stateful dependencies. Deployment details and broken boundaries are documented in [13 Infrastructure and deployment](13-infrastructure-and-deployment.md).
+## Deployment
 
-## Proposed production boundary (not implemented)
+Compose includes PostgreSQL health check and API migration/seed startup. The Docker rewrite uses the API service DNS. The Kubernetes manifest is not updated with PostgreSQL, secrets, or migration deployment and cannot run the current API image as-is. Compose configuration validates, but images/database/HTTP routing were not run here because Docker engine access was unavailable.
 
-```mermaid
-flowchart LR
-  User[Patient / provider] --> Edge[Authenticated web/API edge]
-  Edge --> App[Modular healthcare API]
-  App --> DB[(PostgreSQL: authoritative records and consent)]
-  App --> Cache[Redis: non-authoritative cache]
-  App --> Outbox[Transactional outbox]
-  Outbox --> Broker[Kafka]
-  Broker --> Notify[Notification worker]
-  Notify --> Provider[Verified email/SMS provider]
-  App --> Blob[Private object storage]
-  App --> ABDM[ABDM / HIE adapters]
-```
-
-Every component after `Edge` in this target diagram is a design recommendation unless separately identified as repository scaffolding. See [service architecture](05-service-architecture.md).
+See [service architecture](05-service-architecture.md), [database design](06-database-design.md), and [infrastructure](13-infrastructure-and-deployment.md).

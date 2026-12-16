@@ -1,142 +1,71 @@
 # Product Workflows
 
-All current runtime state is held in the `SehatLinkStore` instance in `server/main.ts`; it is not written to PostgreSQL. No workflow publishes Kafka events. The routes below omit the Next.js `/api` rewrite prefix when called directly on the API. “Future” means no executable workflow was found.
+The browser uses same-origin `/api` requests routed to NestJS. Protected routes resolve a server-side session from an HttpOnly cookie. PostgreSQL is the runtime persistence authority; Redis/Kafka/MinIO are not used by the API.
 
 ## Workflow status summary
 
-| ID | Workflow | Status |
-|---|---|---|
-| A | Patient registration and onboarding | PARTIALLY_IMPLEMENTED |
-| B | Patient identity verification | NOT_IMPLEMENTED |
-| C | Duplicate detection and resolution | NOT_IMPLEMENTED |
-| D | Clinic and doctor onboarding | NOT_IMPLEMENTED |
-| E | Doctor patient lookup | PARTIALLY_IMPLEMENTED |
-| F | Medical record creation | PARTIALLY_IMPLEMENTED |
-| G | Prescription creation | PARTIALLY_IMPLEMENTED |
-| H | Diagnostic test ordering | NOT_IMPLEMENTED |
-| I | Lab report publication | PARTIALLY_IMPLEMENTED |
-| J | Doctor access request | IMPLEMENTED_AND_TESTED (demo) |
-| K–L | Consent OTP send and verify | NOT_IMPLEMENTED; login OTP is separate |
-| M–N | Explicit / partial approval | IMPLEMENTED_AND_TESTED (demo) |
-| O | Sensitive-record approval | IMPLEMENTED_AND_TESTED (policy helper) |
-| P | Rejection | IMPLEMENTED_NOT_TESTED |
-| Q | Expiry | PARTIALLY_IMPLEMENTED |
-| R | Revocation | IMPLEMENTED_AND_TESTED (runtime smoke check) |
-| S | Unauthorised access attempt | PARTIALLY_IMPLEMENTED |
-| T | Clinical correction | PARTIALLY_IMPLEMENTED |
-| U–V | Prescription / laboratory incident | PARTIALLY_IMPLEMENTED |
-| W | Guardian / caregiver access | NOT_IMPLEMENTED |
-| X | Emergency break-glass | NOT_IMPLEMENTED |
-| Y | Offline capture and sync | NOT_IMPLEMENTED |
-| Z | Notification failure and retry | NOT_IMPLEMENTED |
+| Workflow | Status |
+|---|---|
+| Patient registration | PARTIALLY_IMPLEMENTED; clinic role and membership required |
+| Patient identity verification / duplicate merge | NOT_IMPLEMENTED |
+| Doctor lookup by ID or full name | IMPLEMENTED; identity-only response |
+| Consultation / prescription / lab summary creation | PARTIALLY_IMPLEMENTED; role/membership required, versioned |
+| Diagnostic ordering / file upload / dispensing | NOT_IMPLEMENTED |
+| Doctor access request with purpose/scope/date/duration | IMPLEMENTED |
+| Consent OTP | NOT_IMPLEMENTED and not part of product flow |
+| Patient explicit approval/rejection/revocation | IMPLEMENTED; exact record IDs persist transactionally |
+| Sensitive record selection | IMPLEMENTED; exact patient-selected IDs required |
+| Expiry and clinic/requester/purpose checks | IMPLEMENTED in shared-read authorization |
+| Correction versioning | IMPLEMENTED; separate approval policy/notification worker absent |
+| Incident report/resolution | PARTIALLY_IMPLEMENTED |
+| Guardian, break-glass, offline, retryable notifications | NOT_IMPLEMENTED |
 
-## Core implemented flow
+## Consent and read flow
 
 ```mermaid
 sequenceDiagram
   actor Doctor
   actor Patient
-  participant Web as Next.js portal
-  participant API as NestJS API
-  participant Store as In-memory store
-  Doctor->>Web: Search patient ID or exact full name
-  Web->>API: GET /patients/:query
-  API->>Store: Resolve ID/name
-  Store-->>API: Patient summary
-  API-->>Web: Patient (no record timeline)
-  Doctor->>Web: Request access
-  Web->>API: POST /access-requests (demo doctor header)
-  API->>Store: Append PENDING request + audit entry
-  Patient->>Web: Review requester, purpose, scope, duration
-  Web->>API: POST /access-requests/:id/approve with selected record IDs
-  API->>Store: Validate patient, request state and selected scope
-  API-->>Web: ACTIVE request
-  Doctor->>Web: View approved records
-  Web->>API: GET /shared-records/:consentId
-  API->>Store: Check actor, grant, clinic, purpose, expiry and scope
-  API-->>Web: Authorized records only
+  participant Web as Next.js
+  participant API as NestJS
+  participant DB as PostgreSQL
+  Doctor->>Web: Search patient ID/name
+  Web->>API: GET /patients/:query with session cookie
+  API->>DB: Verify doctor membership; query minimal patient identity
+  API-->>Doctor: Patient ID/name only
+  Doctor->>API: POST /access-requests (clinic, purpose, categories/date range, duration)
+  API->>DB: Persist PENDING request, audit, outbox event
+  Patient->>API: Select exact records and approve
+  API->>DB: Transactionally persist grant and selected record IDs
+  Doctor->>API: GET /shared-records/:requestId with purpose
+  API->>DB: Re-read membership, grant, expiry, records and versions
+  API-->>Doctor: Authorized current records only
+  Patient->>API: Revoke
+  API->>DB: Persist revocation
+  Doctor->>API: Read again
+  API-->>Doctor: Denied
 ```
 
-### Patient onboarding sequence (implemented subset)
+### A–E: Registration and search
 
-```mermaid
-sequenceDiagram
-  actor Clinic
-  participant Web as Clinic portal
-  participant API as NestJS API
-  participant Store as In-memory store
-  Clinic->>Web: Enter name, age, location, phone
-  Web->>API: POST /patients
-  API->>API: Require name and location
-  API->>Store: Generate demo ID, mask phone, append patient
-  API->>Store: Append PATIENT_REGISTERED audit entry
-  API-->>Web: Return patient object and ID
-  Note over Web,Store: No identity verification, duplicate check, or durable write
-```
+Clinic patient registration requires an authenticated clinic user with an active clinic membership. It creates a patient profile and audit entry. The form does not verify identity or resolve duplicates. Doctor search supports exact patient ID or case-insensitive exact full name, returns only ID/name, and rejects ambiguous names with 409. It never returns a record list.
 
-### Lab report lifecycle (current limited flow)
+### F–I: Records
 
-```mermaid
-sequenceDiagram
-  actor Lab
-  participant Web as Lab portal
-  participant API as NestJS API
-  participant Store as In-memory store
-  Lab->>Web: Enter patient ID, title and text summary
-  Web->>API: POST /lab-reports
-  API->>Store: Append LABORATORY record and audit entry
-  API-->>Web: Return record
-  Note over Lab,Store: No order linkage, file upload, actor check, or publication workflow
-```
+Doctors create consultations/prescriptions only under an active professional/clinic membership. Lab accounts can create laboratory summaries under their membership. Each write creates a `MedicalRecord` and `RecordVersion` in a transaction; records remain private until patient consent. There is no test-order model, file upload, external lab verification, or pharmacy workflow.
 
-The consent sequence above is the current implemented request/approval/read sequence. Login OTP and direct consent approval are deliberately distinct; see [08 Consent and privacy](08-consent-and-privacy.md).
+### J–R: Requests and consent
 
-### A–E: Registration, identity, organizations, search
+The doctor supplies patient, clinic, purpose, categories, optional record-date range, and duration. Requester identity and clinic membership are derived/verified server-side. The API can email a verified patient address when configured; demo mode sends no email and accurately reports that status. The patient portal also polls for pending requests.
 
-**A Patient registration — PARTIAL.** Clinic portal submits name, age, location, and a phone value to `POST /patients`. The API assigns an ID from current list length and stores a masked phone. No email/mobile verification, durable write, idempotency, or onboarding notification follows. Expected demo state is a new in-memory patient.
+The patient reviews doctor, clinic, purpose, scope, and duration; selects all eligible records or specific records; and approves or rejects. Approval does not depend on OTP. Only exact selected record IDs are inserted into the consent grant, including for sensitive categories. Every doctor read checks current membership and grant data in PostgreSQL. Revoke persists immediately; expiry is persisted/audited when observed by request/read paths. There is no cache read path.
 
-**B Identity verification — NOT IMPLEMENTED.** `emailVerified` is a data field, but registration does not verify it. Login OTP verifies a login challenge for a known account, not patient identity.
+### S–Z: Accountability and exceptional flows
 
-**C Duplicate resolution — NOT IMPLEMENTED.** There is no matching, duplicate score, merge, or resolution workflow. Name search returns all exact name matches; doctor UI reports ambiguity and requests an ID.
+Unauthorized record reads, decisions, revocations, expiry, corrections, and incidents create minimized database audit events. Correction by the original responsible provider creates a new content version, leaves the original content intact, updates current/superseded pointers in a transaction, and writes correction/audit/outbox rows. Separate approval rules and external correction notifications are not configured.
 
-**D Clinic/doctor onboarding — NOT IMPLEMENTED.** Demo clinic and doctor accounts are initialized in code. No provider registration verification, staff invite, or membership administration exists.
+Incident categories distinguish prescription, dispensing, laboratory, medication/dosage/patient, result, and report errors. A patient, responsible author, or doctor with an exact active grant can report an issue; the responsible provider may resolve or dismiss it. The system does not automatically assign liability. There is no investigation queue, recall process, guardian, break-glass, offline sync, or background outbox dispatcher.
 
-**E Patient lookup — PARTIAL.** Doctor page calls `GET /patients/:query`; the endpoint supports exact patient ID or exact case-insensitive full name. No typeahead or fuzzy search. Lookup returns demographic fields, but not the timeline. The endpoint itself does not require authenticated doctor identity.
+## Persistence and validation boundary
 
-### F–I: Records and diagnostics
-
-**F Medical record creation — PARTIAL.** `POST /consultations` appends a record and audit entry. The endpoint trusts client-supplied patient ID, clinician, title, and summary; it has no actor authorization or schema validation.
-
-**G Prescription — PARTIAL.** `POST /prescriptions` appends a medication record. It is not a structured prescription/medication model, has no prescribing authorization, pharmacy fulfillment, or durable transaction.
-
-**H Test ordering — NOT IMPLEMENTED.** There is no diagnostic order entity or route.
-
-**I Lab report — PARTIAL.** `POST /lab-reports` appends a text summary. The lab page calls this endpoint without a demo actor header. There is no uploaded file, order linkage, publication consent, result validation, or provider membership check.
-
-### J–R: Consent
-
-**J Request.** Doctor UI submits a request with fixed demo doctor, clinic, purpose, categories, and 24-hour duration. API verifies the demo actor is a doctor matching requester and clinic; requires patient and scope; appends a `PENDING` request and audit event. It returns `notification: IN_APP_DEMO`. This is not email delivery.
-
-**K–L Consent OTP — NOT IMPLEMENTED.** Consent approval does not send or require OTP. Separate login OTP routes create an in-memory challenge, apply HMAC, five-minute expiry and a five-attempt ceiling. With `DEMO_EMAIL_INBOX=true`, the API exposes fixed test OTP `482731`; no email adapter sends it.
-
-**M–O Approval.** Patient request list is restricted by patient actor and patient ID. Approval requires `PENDING` status, patient ownership, and one or more selected record IDs inside the requested IDs/categories. It clears category scopes after converting approval to selected records. Sensitive categories require exact selected record ID at the read-policy layer. No SQL transaction is used.
-
-**P Rejection.** Patient identity is checked, then status is set to `REJECTED` and an audit entry added. The route does not require current status to be `PENDING`.
-
-**Q Expiry.** Consent checks compare current time with grant dates. State transition to `EXPIRED` is attempted in the shared-record route, but an expired grant may be rejected by the policy before reaching that state update. Expiry is not a scheduled job.
-
-**R Revocation.** Patient-owned revoke route sets `REVOKED`, removes a Map cache entry, and audits. Shared reads re-check in-memory consent each time; the Map cache is not used to serve reads. No server-persisted or cross-instance revocation exists.
-
-### S–Z: Safety, accountability, exceptional flows
-
-**S Unauthorized access.** Shared-record denials are added to in-memory audit for per-record policy failures. Some early errors (e.g. unknown consent ID) return before audit. `GET /audit` is not protected.
-
-**T Correction.** The original author (doctor or lab actor) can request a correction with a reason. The route marks the original superseded and appends a new version-like record. It sets approver equal to correcting actor; no separate approval, durable history, or notifications.
-
-**U–V Incidents.** `POST /incidents` requires a demo actor and description/category, creates an open in-memory incident, and leaves `liabilityAssigned=false`. No status update, investigation, or resolution endpoint exists. Prescription, dispensing, and lab error categories are distinct strings.
-
-**W Guardian/caregiver, X break-glass, Y offline sync, Z notification retries — NOT IMPLEMENTED.** No representative API, authorization model, outbox worker, or retry queue exists.
-
-## Persisted data and events
-
-For all current flows: database changes = none; state changes occur in process memory; event publication = none. Prisma schema and SQL migration files are design artifacts, not runtime persistence. See [database design](06-database-design.md) and [event architecture](10-event-driven-architecture.md).
+Workflow writes use Prisma/PostgreSQL rather than process arrays. Controller tests exercise authorization with mocked Prisma models. The local Compose migration/seed and a scripted login/request/approval/scoped-read/revocation flow passed; automated browser and restart tests are still absent. See [database design](06-database-design.md), [consent and privacy](08-consent-and-privacy.md), and [testing strategy](16-testing-strategy.md).

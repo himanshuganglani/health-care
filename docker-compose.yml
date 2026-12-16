@@ -7,10 +7,17 @@ services:
       POSTGRES_PASSWORD: sehatlink
     ports: ["5432:5432"]
     volumes: [postgres-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sehatlink -d sehatlink"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
   redis:
+    profiles: ["infrastructure"]
     image: redis:7-alpine
     ports: ["6379:6379"]
   kafka:
+    profiles: ["infrastructure"]
     image: apache/kafka:3.8.1
     environment:
       KAFKA_NODE_ID: 1
@@ -24,6 +31,7 @@ services:
       CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
     ports: ["9092:9092"]
   minio:
+    profiles: ["infrastructure"]
     image: minio/minio:RELEASE.2025-04-22T14-03-14Z
     command: server /data --console-address ":9001"
     environment:
@@ -37,22 +45,31 @@ services:
       dockerfile: Dockerfile.api
     environment:
       DATABASE_URL: postgresql://sehatlink:sehatlink@postgres:5432/sehatlink
-      DEMO_SMS_INBOX: "true"
+      OTP_HMAC_PEPPER: ${OTP_HMAC_PEPPER:?Set OTP_HMAC_PEPPER in your .env file}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+      DEMO_EMAIL_INBOX: ${DEMO_EMAIL_INBOX:-true}
+      EMAIL_PROVIDER_URL: ${EMAIL_PROVIDER_URL:-}
+      EMAIL_PROVIDER_API_KEY: ${EMAIL_PROVIDER_API_KEY:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
     ports: ["4000:4000"]
-    depends_on: [postgres,redis,kafka,minio]
+    depends_on:
+      postgres:
+        condition: service_healthy
   web:
     build:
       context: .
       dockerfile: Dockerfile.web
     environment:
-      NEXT_PUBLIC_API_URL: http://localhost:4000
-    ports: ["3000:3000"]
+      INTERNAL_API_URL: http://api:4000
+    ports: ["${WEB_PORT:-3000}:3000"]
     depends_on: [api]
   prometheus:
+    profiles: ["infrastructure"]
     image: prom/prometheus:v3.2.1
     volumes: ["./observability/prometheus.yml:/etc/prometheus/prometheus.yml"]
     ports: ["9090:9090"]
   grafana:
+    profiles: ["infrastructure"]
     image: grafana/grafana:11.5.2
     ports: ["3001:3000"]
     volumes: [grafana-data:/var/lib/grafana]

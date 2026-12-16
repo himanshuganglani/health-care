@@ -6,16 +6,34 @@ Historical reasoning was not recorded in code or repository decision logs. “In
 
 | ADR | Topic | Status |
 |---|---|---|
-| 001 | NestJS API | Inferred |
-| 002 | PostgreSQL | Declared in Prisma; not runtime |
+| 000 | Next.js / React web | Used |
+| 001 | NestJS API | Used; rationale inferred |
+| 002 | PostgreSQL | Prisma adapter and persistence implemented; live DB not exercised here |
 | 003 | Redis | Compose/env scaffold only |
 | 004 | Kafka | Compose/dependency scaffold only |
-| 005 | Modular monolith vs microservices | Current modular-monolith shape inferred |
+| 005 | Modular monolith vs microservices | Current modular-monolith shape observed |
 | 006 | Object storage | MinIO scaffold only |
-| 007 | OTP adapter | Login demo only; production adapter proposed |
-| 008 | Authoritative consent check | Policy helper implemented in-process |
-| 009 | Clinical versioning | Partial in-memory correction flow |
+| 007 | OTP adapter | Demo login adapter plus configurable HTTP email provider |
+| 008 | Authoritative consent check | Persisted PostgreSQL grant/membership checked per read |
+| 009 | Clinical versioning | Persisted immutable content versions and correction history |
 | 010 | FHIR/ABDM | Proposed only |
+
+## What is actually used
+
+The application stack is **Next.js + React + TypeScript** in the web tier and **NestJS on Express/Node.js** in one API process. The API uses Prisma/PostgreSQL, bcryptjs, Node `crypto`, Helmet, Swagger, and Prometheus client instrumentation. Jest/ts-jest run helper and mocked-controller tests. Exact declared package ranges and infrastructure image versions are listed in [05 Service architecture](05-service-architecture.md).
+
+Redis, Kafka, MinIO, SMS, ABDM, and AI-provider integrations are **not runtime components**. A configurable HTTP email provider exists, but demo mode sends no email. The migration and seed were applied to the local Compose database and the consent flow was smoke-tested; this is not production-readiness evidence.
+
+## Decision history
+
+The repository does not contain historical ADRs explaining why the initial stack was selected. The entries below distinguish observed implementation choices from inferred rationale and future recommendations; they do not invent past decision context.
+
+## ADR 000 — Next.js and React web application
+
+- **Observed choice:** Next.js App Router with React client pages and TypeScript.
+- **Reason recorded:** None found; the selection is inferred from project structure.
+- **Consequence:** A single web app hosts the patient, doctor, clinic, lab, and login pages. Current portal state and identity handling are demo-specific.
+- **Next decision:** Keep or replace the framework based on product delivery needs; first move authentication and API contracts out of hard-coded page behavior.
 
 ## ADR 001 — NestJS
 
@@ -26,9 +44,9 @@ Historical reasoning was not recorded in code or repository decision logs. “In
 
 ## ADR 002 — PostgreSQL
 
-- **Context:** Prisma declares PostgreSQL and relational constraints; Compose starts PostgreSQL.
-- **Decision/status:** PostgreSQL is declared as the intended DB, but no runtime client or usable complete migration path exists.
-- **Trade-offs:** Relational constraints and transactions fit consent/record integrity; operational adoption requires corrected migrations, backup and access control.
+- **Context:** Consent and record integrity require durable relationships and transactions.
+- **Decision/status:** Prisma 7 with `@prisma/adapter-pg` is used by the API; a complete initial migration and seed ran successfully in the local Compose stack. Persistence across container restarts remains untested.
+- **Trade-offs:** Relational constraints and transactions fit consent/record integrity; operational adoption still requires migration tests, backups, access control, and production DB operations.
 
 ## ADR 003 — Redis
 
@@ -56,21 +74,21 @@ Historical reasoning was not recorded in code or repository decision logs. “In
 
 ## ADR 007 — OTP adapter
 
-- **Context:** Login OTP generation/HMAC exists; `DEMO_EMAIL_INBOX` exposes a deterministic code. No provider abstraction or email/SMS client exists.
-- **Decision/status:** Demo challenge flow implemented; provider-adapter architecture proposed.
-- **Consequences:** Do not claim delivery; separate authentication challenges from consent decisions and use a verified channel for production.
+- **Context:** Login OTP generation/HMAC is separate from patient consent. `DEMO_EMAIL_INBOX` exposes a random test code; the configured HTTP provider requires an explicit accepted response.
+- **Decision/status:** Demo adapter and configurable email-provider adapter implemented. SMS is absent.
+- **Consequences:** Demo mode does not deliver email; production credentials and provider confirmation are required. Consent remains an explicit patient portal action.
 
 ## ADR 008 — Backend-authoritative consent
 
-- **Context:** `authorizeRecordRead()` is called in the shared-record API route; policy helper tests cover major denial cases.
-- **Decision/status:** In-process API check is implemented and unit-tested, but the authority is volatile memory, not PostgreSQL or a remote consent service.
-- **Proposed direction:** Persistent authoritative grant transaction; evaluate on every read; Redis is a cache only; revoke becomes effective on subsequent authorization checks.
+- **Context:** Each shared-record read loads the current `ConsentGrant`, selected record IDs and clinic membership from PostgreSQL, then applies `authorizeRecordRead()`.
+- **Decision/status:** PostgreSQL is authoritative and rechecked for every read; Redis is not used. Mocked controller tests cover denial cases, and a local PostgreSQL smoke flow verified exact-scope approval and immediate revocation. Concurrent and multi-process behavior remain untested.
+- **Proposed direction:** Add database integration tests and an operational policy for copied/downloaded data; a cache must never override consent state.
 
 ## ADR 009 — Clinical record versioning
 
-- **Context:** Correction route keeps the old record content, changes its status, and appends a copy with incremented version. Prisma also declares version/correction models.
-- **Decision/status:** Partial in-memory behavior; not immutable storage or durable audit.
-- **Proposed direction:** Append-only version records, content hashes, authorized responsible author, policy-driven independent approver, supersession links, and notifications.
+- **Context:** Correction creates a new `RecordVersion` with content hash, correcting user, reason, previous-version link, audit event, and outbox event; prior content remains stored.
+- **Decision/status:** Persisted versioning is implemented in code and covered by mocked-controller tests. Prior-version lifecycle status and current-version pointer are updated transactionally. No independent approver policy or outbox notification dispatcher is implemented.
+- **Proposed direction:** Define independent approval rules with clinical governance and add real PostgreSQL integration/notification tests.
 
 ## ADR 010 — FHIR compatibility
 

@@ -1,99 +1,82 @@
 # Consent and Privacy Architecture
 
-## Implemented behavior
+## Enforced behavior
 
-Records are held in memory. Patient timeline reads require a patient demo actor whose `patientId` matches the path. Doctor lookup does not return the timeline. Shared reads call `authorizeRecordRead()` for every patient record and only include allowed records. Focused policy tests cover no-consent denial, OTP-not-consent, exact scope, sensitive scope, clinic mismatch, expiry, revocation, and cached-data bypass.
+The API uses PostgreSQL as the authority for users, sessions, clinic membership, access requests, consent grants, and medical records. Redis is not used for consent or record reads.
 
-The UI approval flow is direct: patient reviews requester, clinic, purpose, requested categories, expiry, and selects records. Consent OTP is not part of this flow. Login OTP is separate and does not create consent.
+- A patient session can read its linked patient's timeline.
+- Doctor search returns patient ID/name only. It does not retrieve or expose record names, categories, or record existence.
+- A clinic or lab account cannot read a patient timeline through search or patient-record routes.
+- A doctor request is tied to the authenticated user and an active clinic membership; caller-supplied requester labels are ignored.
+- The patient explicitly selects record IDs and presses Approve. OTP verification only authenticates a login and never creates consent.
+- A grant stores exact record IDs, requester, clinic, purpose, start and expiry. Sensitive categories can be read only when the patient selected those exact record IDs.
+- Each doctor shared-record read loads the current grant and membership from PostgreSQL, validates requester/clinic/purpose/time/scope, and returns only the current versions in scope.
+- Revocation is persisted and checked against PostgreSQL on every later read. There is no cache path that can bypass it.
+- If PostgreSQL/consent lookup fails, the protected read does not fall back to cached or in-memory consent.
+
+The categories are `GENERAL`, `LABORATORY`, `MEDICATION`, `MENTAL_HEALTH`, `HIV_RELATED`, `SEXUAL_REPRODUCTIVE_HEALTH`, and `OTHER_SENSITIVE`. Requests can include categories, a record-date range, and duration. The patient sees the request identity and scope, and selects exact records from their own timeline.
 
 ## Lifecycle
 
 ```mermaid
 stateDiagram-v2
-  [*] --> PENDING: doctor creates request
-  PENDING --> ACTIVE: patient explicitly approves selected record IDs
+  [*] --> PENDING: authenticated doctor requests access
+  PENDING --> APPROVED: patient selects records and approves
   PENDING --> REJECTED: patient rejects
-  ACTIVE --> REVOKED: patient revokes
-  ACTIVE --> EXPIRED: expiry observed on read path
+  APPROVED --> REVOKED: patient revokes
+  APPROVED --> EXPIRED: expiry observed by read/request endpoint
   REJECTED --> [*]
   REVOKED --> [*]
   EXPIRED --> [*]
 ```
 
-The diagram reflects intended statuses. Runtime request state is in an in-memory object; expiry does not run as a background transition.
+The request, grant and grant-record rows, and patient audit event are persisted transactionally. A grant is active only for its approved exact record IDs. Subsequent reads validate the stored purpose through `x-purpose`; it must match the request's purpose.
 
 ## Authorization sequence
 
 ```mermaid
 sequenceDiagram
   actor Doctor
-  participant API
-  participant Policy as authorizeRecordRead
-  participant Store as In-memory request and records
-  Doctor->>API: GET shared-records/:requestId
-  API->>Store: Resolve request, actor, records
-  loop each record
-    API->>Policy: actor + consent + record + purpose
-    Policy->>Policy: role, clinic, requester, status, time, scope, sensitivity
-    Policy-->>API: allow / deny
-  end
-  API-->>Doctor: authorized records only, else 403
-```
-
-`authorizeRecordRead()` fails closed for absent actor, service-unavailable flag, wrong role, missing/invalid membership, no active consent, clinic/requester mismatch, expired grant, purpose mismatch, out-of-scope record, or non-explicit sensitive record. The API caller currently hard-codes `consentServiceAvailable=true` and `membershipActive=true`; the helper's fail-closed parameters are not connected to external services.
-
-## Scope and sensitive categories
-
-The declared categories are `GENERAL`, `LABORATORY`, `MEDICATION`, `MENTAL_HEALTH`, `HIV_RELATED`, `SEXUAL_REPRODUCTIVE_HEALTH`, and `OTHER_SENSITIVE`. Sensitive classes require an exact record ID in the grant. Approval accepts only records belonging to the patient and within requested IDs/categories, then stores selected IDs. Category and record date-range semantics are not persisted as a separate grant object.
-
-## Revocation and cache
-
-Revocation immediately changes the in-memory status and deletes a Map entry. Shared reads do not serve from that Map; they evaluate the current request object again. This provides same-process subsequent-read denial in the demo. There is no Redis integration, durable revocation, cross-replica consistency, or control over copies already viewed/downloaded.
-
-### Login OTP versus consent approval
-
-```mermaid
-sequenceDiagram
-  actor User
-  participant API
-  participant Challenge as In-memory login challenge
-  User->>API: POST /auth/passwordless/send-otp
-  API->>Challenge: Store HMAC, expiry and attempt count
-  API-->>User: Demo response (fixed code only in demo mode)
-  User->>API: POST /auth/passwordless/verify-otp
-  API->>Challenge: Verify, increment attempts, consume on success
-  API-->>User: Demo token and role
-  Note over User,API: This authenticates the demo account only
-  User->>API: POST /access-requests/:id/approve with selected record IDs
-  API-->>User: Active grant after patient authorization
-  Note over User,API: No consent OTP endpoint or second OTP is used
-```
-
-### Revocation sequence (same-process behavior)
-
-```mermaid
-sequenceDiagram
   actor Patient
-  actor Doctor
   participant API
-  participant Store as In-memory request
-  Patient->>API: POST /consents/:id/revoke
-  API->>Store: Set status REVOKED; delete nominal Map entry
-  API-->>Patient: Revoked status
-  Doctor->>API: GET /shared-records/:id
-  API->>Store: Read current request status
-  API-->>Doctor: 403; no authorized records returned
+  participant DB as PostgreSQL
+  Doctor->>API: Search patient ID/name
+  API->>DB: Return minimal patient identity
+  Doctor->>API: Request purpose, categories/date range, duration
+  API->>DB: Validate session/membership; store PENDING request and outbox event
+  Patient->>API: Select exact records and approve
+  API->>DB: Transactionally persist ACTIVE grant, exact record IDs and audit event
+  Doctor->>API: GET shared-records with purpose
+  API->>DB: Re-read membership, grant, expiry and selected record versions
+  API-->>Doctor: Approved current records only
+  Patient->>API: Revoke grant
+  API->>DB: Persist REVOKED status and audit event
+  Doctor->>API: Read again
+  API->>DB: Re-read revoked grant
+  API-->>Doctor: Denied
 ```
 
-## Privacy gaps and assumptions
+The record read uses `authorizeRecordRead()` and a fresh database result. The policy checks authenticated doctor role, active membership, requester, clinic, active status, patient, time, purpose, exact record/category scope, and explicit sensitive-record selection. The persistence layer does not call Redis or use a cached grant.
 
-- Several unrelated routes expose patient objects or audit data without actor authentication (`GET /patients`, `GET /patients/:id`, `GET /audit`, AI summary).
-- Demo identity headers are forgeable; frontend hard-codes actor IDs.
-- Access-request fields such as requester name/clinic are partly client-supplied; server checks IDs against the fixture but not the labels.
-- Date range applies to grant start/end, not a separately validated record-date range.
-- Consent and audit state are lost on restart; approval is not database-transactional.
-- No record-level access check is applied to clinic/lab writes.
-- No consent-notification provider or delivery receipt exists.
-- There is no patient-facing evidence that a provider actually opened or exported a record beyond an in-memory denial audit.
+## OTP and consent
 
-Production needs authenticated principals, authoritative provider membership, persistent transactions, minimized lookup responses, durable audit, integration tests, and explicit handling for data already disclosed. Do not claim Redis revocation invalidation: Redis is not used.
+Passwordless email OTP is a login challenge stored separately from consent. Codes are cryptographically generated, HMAC-hashed with a configured pepper, expire after five minutes, have a five-attempt ceiling, and use a database-backed send limit. OTPs and session tokens are not stored in audit details. The demo adapter returns a test code to the demo UI and clearly does not send email. A configured production HTTP email provider must confirm `{ "accepted": true }` before delivery is reported as confirmed.
+
+Consent approval itself is direct patient action while signed in. There is no consent OTP endpoint and no automatic approval after login OTP verification.
+
+## Revocation, expiry and caching
+
+Every doctor read is authorized against PostgreSQL at request time. Revoked or expired grants are denied; observed expiry is persisted and audited. No record read or consent authority is cached in Redis. Existing data copied or viewed before revocation cannot be recalled by this application.
+
+## Audit and notifications
+
+The API records request, notification, approval/rejection, record-read, unauthorized access, revoke/expiry, correction, and incident events. Audit details avoid OTPs, passwords, tokens, record titles, and record summaries.
+
+Outbox events for approval, revocation, and clinical correction are stored transactionally. There is no background outbox dispatcher yet, so those events are not evidence of email/SMS delivery. Access-request email is attempted directly only when the patient has a verified email; demo mode is in-app only. No SMS provider exists.
+
+## Remaining privacy limitations
+
+- The local Compose migration/seed and a scripted request/approval/read/revoke flow passed against PostgreSQL. There is still no automated database integration suite or multi-process/concurrent revocation test; controller tests also use mocked Prisma persistence.
+- Mobile/SMS notification, notification retries/dispatcher, and clinic-specific non-doctor authorization policies need additional implementation.
+- Data already downloaded by an authorized recipient cannot be recalled.
+- The demo UI uses a seeded patient record set and does not provide production identity proofing or operational incident response.

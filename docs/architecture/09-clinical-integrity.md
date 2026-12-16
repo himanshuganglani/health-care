@@ -1,8 +1,10 @@
 # Clinical Record Integrity and Accountability
 
-## Current record representation
+## Record creation and versioning
 
-Runtime records are TypeScript objects in memory with ID, patient, type, title, summary, date, clinician, sensitivity, original author, clinic, status, version, and optional correction fields. The Prisma schema separately declares `MedicalRecord`, `RecordVersion`, and `RecordCorrection`; those are not used by the API.
+Consultation, prescription, and laboratory-report creation requires an authenticated clinical role plus active clinic membership and professional registration. The API creates a `MedicalRecord` and its first `RecordVersion` in PostgreSQL. Patient search does not reveal the record.
+
+Version content is stored in `RecordVersion`; corrections create a new version with a content hash, correcting user, reason, and prior-version reference. The prior version's title/summary are not overwritten. Its lifecycle status changes to `SUPERSEDED`, while the record points to the new current version.
 
 ## Correction flow
 
@@ -10,34 +12,25 @@ Runtime records are TypeScript objects in memory with ID, patient, type, title, 
 sequenceDiagram
   actor Author
   participant API
-  participant Store
+  participant DB as PostgreSQL
   Author->>API: POST /records/:id/correction-request (reason, proposed fields)
-  API->>Store: Resolve demo actor and original record
-  API->>API: Require doctor/lab role, matching originalAuthorId, reason
-  API->>Store: Mark original SUPERSEDED; append new record version
-  API->>Store: Append correction metadata and audit entry
-  API-->>Author: Corrected record
+  API->>DB: Verify session, original author and active clinic/professional membership
+  API->>DB: Transactionally create version N+1 and correction history
+  API->>DB: Mark prior version superseded and update current pointer
+  API->>DB: Write audit and outbox event
+  API-->>Author: New version and provenance
 ```
 
-The content of the original object is retained, and a new object is appended with an incremented version. However, the original status is mutated, state is in memory, and no database immutability or append-only audit is enforced. `approvingUserId` is set to the correcting actor, so there is no independent approver workflow. The separate `correctClinicalRecord()` policy helper is tested, but the controller does not use it.
+Only the responsible original doctor/lab author can amend the record. No independent approval policy is configured; `approvingUserId` remains unset. A healthcare organization must define when separate approval is required before using this as a clinical system.
 
-## Provenance and authorization gaps
-
-The correction route checks actor role and original author ID but does not check the actor's current clinic membership, active status, patient consent, or existing record state. It accepts a lab actor only if that actor matches `originalAuthorId`. Other write endpoints accept clinician labels from the request body and do not authenticate the actor. No notifications are sent to patients or providers.
+Patients can view correction history; doctors can view version history only when the record is in an active exact-record grant. Outbox events are persisted, but a notification dispatcher is not implemented, so the patient/previously authorized users are not yet guaranteed an external notification.
 
 ## Incidents
 
-`POST /incidents` records a reporter, category, description, status `OPEN`, `liabilityAssigned=false`, and timestamp. Categories distinguish prescription, dispensing, wrong medication/dosage/patient, lab result, and report errors. There is no resolution endpoint, responsible investigator, link validation, impact/recall workflow, or notification. The API does not automatically assign liability.
+`POST /incidents` distinguishes `PRESCRIPTION_ERROR`, `DISPENSING_ERROR`, `LABORATORY_ERROR`, wrong medication/dosage/patient, incorrect lab result/report, and other concerns. The patient, responsible author, or a doctor holding an active exact-record grant may submit a report. Incident creation is audited and starts `OPEN` with `liabilityAssigned=false`; the application does not automatically assign liability.
 
-## Target clinical accountability
+The responsible provider may mark an incident `RESOLVED` or `DISMISSED` with resolution notes. This transition is audited. A full investigation queue, assignment/recall workflow, patient status page, independent clinical review, and incident-notification dispatcher are not implemented.
 
-Recommended workflow (not implemented):
+## Provenance and remaining limits
 
-1. Link the record to a verified author/provider and encounter.
-2. Preserve the issued version and content hash in durable append-only history.
-3. Record a correction request, reason, responsible author, and explicit approval policy.
-4. Publish a superseding version with previous-version reference, effective time, and actor attribution.
-5. Notify affected patient and previously authorized recipients without re-disclosing the record.
-6. Track prescription, dispensing, and laboratory incidents separately through investigation and resolution.
-
-No clinical/legal liability determination is made by this documentation.
+Records carry original author, clinic, current version, and timestamp. Corrections persist the author/corrector/reason/previous version/new version. The database migration is schema-valid but has not been applied to a live PostgreSQL instance in this workspace. Controller tests use mocked Prisma persistence; they do not prove physical-database behavior or regulatory compliance.

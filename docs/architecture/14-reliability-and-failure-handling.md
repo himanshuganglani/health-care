@@ -1,29 +1,29 @@
 # Reliability and Failure Handling
 
-## Observed behavior
+## Current behavior
 
-There are no runtime clients for PostgreSQL, Redis, Kafka, MinIO, email, SMS, ABDM, or an AI provider. Therefore the API cannot currently exercise those dependency-failure paths. The API stores data in memory and loses it on process restart.
+The API uses PostgreSQL as the authoritative store. Protected reads do not fall back to in-memory or cached consent. `GET /health/ready` executes `SELECT 1`; database initialization/read failures prevent a ready response. Compose waits for PostgreSQL health, deploys migrations, seeds demo data, then starts the API.
 
-| Failure | Current behavior / evidence | Production behavior required |
+| Failure | Current behavior | Remaining work |
 |---|---|---|
-| PostgreSQL unavailable | No runtime DB connection; `/health/ready` still reports configured | Fail readiness when authoritative DB is unavailable; transactional writes |
-| Redis unavailable | No Redis client; consent does not depend on cache | Keep Redis optional and non-authoritative; deny if authoritative consent is unavailable |
-| Kafka unavailable | No publisher/consumer | Outbox retries, bounded backoff, alerting and replay |
-| Email/SMS unavailable | No delivery adapter; access request returns in-app demo marker | Persist delivery state, retry safely, tell patient status without claiming delivery |
-| ABDM unavailable | No integration; status reports disconnected | Adapter timeout/circuit breaker and reconciliation after recovery |
-| AI provider unavailable | No provider request; endpoint returns fixture-like text | Explicit unavailable status and provenance; do not fabricate generated clinical output |
-| File storage unavailable | No upload/storage path | Quarantine, checksum, retry, durable status and access-controlled retrieval |
-| Duplicate event / worker crash | No events or workers | Inbox/idempotency and transactional outbox |
-| Notification delayed | No notification queue | Persist delivery attempts and expiry-aware retry |
-| Consent expires during request | Policy checks current time per record; status update may be skipped if denied early | Transactional snapshot/authorization semantics and scheduled state transitions |
-| Patient revokes during session | Subsequent same-process shared read rechecks grant; downloaded prior data cannot be recalled | Check authority per request and document prior disclosure limits |
+| PostgreSQL unavailable | Prisma calls fail; no alternate in-memory authority | Verify with live outage/failure-injection tests; alert on DB errors |
+| Redis unavailable | API authorization does not use Redis | Remove/disable unused cache service from minimal deployment if not needed |
+| Kafka unavailable | API does not publish to Kafka | Add publisher/consumer only after event contract and operational ownership |
+| Email provider unavailable | Request remains pending in-app; failure is surfaced and outbox marked failed | Delivery retry/administrative re-send flow |
+| Demo email adapter | Returns demo-only status; does not send email | Keep clear labeling; never count as delivered |
+| Approval/revoke/correction notification | Outbox work is persisted | No background dispatcher, retries, or external receipt |
+| ABDM unavailable | No external adapter; status reports disconnected | Adapter timeout/retry/reconciliation after implementation |
+| File storage unavailable | No upload route or object-store client | Define quarantine, durable upload state, scanning and retrieval authorization |
+| Duplicate OTP request | Database HMAC identifier/action limit and challenge attempt ceiling | Concurrent/race behavior requires PostgreSQL integration test |
+| Consent expires during access | Shared read rejects; expiry is persisted/audited when observed | Test boundary timestamps and concurrent expiration/revocation |
+| Patient revokes during provider session | Each later read re-queries current grant; previously disclosed copies cannot be recalled | Verify across real API processes and document downstream copy policy |
 
-## Health checks and observability
+## Health and observability
 
-`GET /health/ready` returns a static dependency object (`postgres: configured`, Redis/Kafka/MinIO optional); it does not probe these services. `GET /health` is a liveness response. Do not treat readiness as proof of DB or provider health.
+`GET /health` is liveness; `GET /health/ready` checks PostgreSQL. `/metrics` exposes Prometheus process and consent metrics. No route latency/error histogram, tracing, production alert rules, SLO, or notification-worker health exists.
 
-## Recommended reliability controls
+## Validation boundary
 
-Make the authoritative consent and record state durable first. Add transactions and timeouts, idempotency keys, provider delivery states, outbox publishing, bounded retries with jitter, DLQ/manual replay, alerting, backup/restore verification, and failure-injection tests. Do not cache an authorization decision as the source of truth.
+Compose syntax and Prisma schema validation pass. Docker engine access was unavailable in the workspace; image startup, live migration, PostgreSQL failover, seed behavior, and persistence across restart were not exercised.
 
-No availability/SLO, RTO, RPO, retry policy, circuit breaker, or disaster recovery objective is currently implemented or measured.
+Production needs transactional DB timeouts, idempotency, backup/restore drills, migration rollout/rollback policy, provider delivery states/retries, outbox monitoring, failure injection, TLS, and documented RTO/RPO. Fail closed if authoritative consent state cannot be read.

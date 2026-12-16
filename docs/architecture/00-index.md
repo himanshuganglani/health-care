@@ -26,15 +26,14 @@ This package describes the repository at the time of inspection. It distinguishe
 | [18 Threat model and risk register](18-threat-model-and-risk-register.md) | Threats, controls and residual risk |
 | [19 Scalability and capacity](19-scalability-and-capacity.md) | Current limits and planning assumptions |
 | [20 Roadmap and gaps](20-roadmap-and-gaps.md) | Prioritized implementation matrix |
-| [21 CTPO presentation](21-ctpo-presentation.md) | Executive narrative and challenge questions |
-| [22 Demo runbook](22-demo-runbook.md) | Repeatable, accurate local demonstration |
+| [21 Demo runbook](21-demo-runbook.md) | Repeatable, accurate local demonstration |
 | [Implementation traceability](IMPLEMENTATION-TRACEABILITY.md) | Claims mapped to source and tests |
 
 ## System overview
 
-SehatLink is currently a small, single-repository prototype: a Next.js frontend with patient, doctor, clinic, and laboratory pages; one NestJS API controller; an in-memory data store; and a Prisma schema plus partial SQL migrations. The API has a patient-controlled record-sharing workflow and API-level consent checks, but the web pages use hard-coded demo identities and the API's request state is not persisted.
+SehatLink is a single-repository prototype: Next.js portals, one NestJS API, and PostgreSQL persistence through Prisma. The API uses cookie-backed sessions, persisted clinic memberships, patient-selected consent grants, immutable clinical versions, and audit events. See [service architecture](05-service-architecture.md) and [infrastructure](13-infrastructure-and-deployment.md).
 
-Docker Compose and Kubernetes files describe additional infrastructure, but Redis, Kafka, PostgreSQL, MinIO, and an external email/SMS service are not connected to the runtime code. See [service architecture](05-service-architecture.md) and [infrastructure](13-infrastructure-and-deployment.md).
+Redis, Kafka, MinIO, and Kubernetes remain scaffolding; the API does not connect to them. Email delivery is demo-only by default and requires an explicitly configured provider for production. The initial migration and seed ran successfully in the local Compose stack, and a scripted login-to-revoke workflow passed through the Next.js proxy. This does not replace automated browser or production-readiness testing.
 
 ## Maturity and status vocabulary
 
@@ -46,7 +45,7 @@ The prototype has an executable local flow, not a production healthcare platform
 - **DESIGNED_NOT_IMPLEMENTED** — documented as a recommendation or target.
 - **NOT_IMPLEMENTED** — no supporting executable code found.
 
-The labels describe this repository, not regulatory, clinical, or operational readiness. Important mismatches include in-memory runtime data versus a PostgreSQL Prisma schema, incomplete migrations, demo-header identity, no consent OTP, and no Kafka/ABDM/email provider integration.
+The labels describe this repository, not regulatory, clinical, or operational readiness. Important remaining gaps include unverified live PostgreSQL operation, no outbox dispatcher, no SMS provider, no independent correction-approval policy, and no external ABDM/FHIR connection.
 
 ## How to read this package
 
@@ -60,6 +59,6 @@ Start with [product workflows](02-product-workflows.md), then review [consent](0
 | ABDM | Ayushman Bharat Digital Mission |
 | HIP / HIU | Health Information Provider / Health Information User |
 | OTP | One-time password; in this code, passwordless login OTP only |
-| Consent grant | Active sharing state represented by an in-memory access request |
-| Demo identity | Actor selected through a `x-demo-user-id` header, not a verified session |
+| Consent grant | Persisted sharing authority containing exact patient-selected record IDs |
+| Session identity | User derived from an opaque HttpOnly cookie whose hash is stored server-side |
 | PHI | Protected health information |

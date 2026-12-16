@@ -1,53 +1,45 @@
 # Low-Level Design
 
-## Implemented code organization
+## Code organization
 
-| Path | Responsibility | Status |
-|---|---|---|
-| `app/page.tsx` | Username/password demo login and role navigation | IMPLEMENTED; not OTP UI |
-| `app/patient/page.tsx` | Patient timeline, request review, approval/rejection/revoke | IMPLEMENTED; fixed demo identity |
-| `app/doctor/page.tsx` | Patient lookup, request, shared records and demo record creation | IMPLEMENTED; several actions use hard-coded provider values |
-| `app/clinic/page.tsx` | Minimal patient registration form | IMPLEMENTED; form values and metrics are demo |
-| `app/lab/page.tsx` | Text report submission | IMPLEMENTED; no file upload/authentication |
-| `server/main.ts` | NestJS controller, in-memory store, bootstrap, Swagger, metrics | Single controller/application |
-| `server/privacy.ts` | Pure consent read policy and correction helper | IMPLEMENTED; called by shared-record route |
-| `server/patient-search.ts` | Exact ID/full-name matching; returns all exact name matches | IMPLEMENTED_AND_TESTED |
-| `prisma/schema.prisma` | Proposed relational model | Not used by runtime |
+| Path | Responsibility |
+|---|---|
+| `app/page.tsx` | Password and passwordless email login UI; browser does not store bearer tokens |
+| `app/patient/page.tsx` | Patient timeline, requests, exact-record approval, revocation, correction history, incident report |
+| `app/doctor/page.tsx` | Minimal patient search, scope/date/duration request, approved reads, version history and incident report |
+| `app/clinic/page.tsx` | Patient profile registration for authenticated clinic role |
+| `app/lab/page.tsx` | Versioned lab-summary creation for authenticated lab role |
+| `server/main.ts` | NestJS routes, session/bootstrap, authorization orchestration, transactional workflows |
+| `server/auth.ts` | Public-route marker and global database-backed session guard |
+| `server/prisma.service.ts` | Prisma 7 PostgreSQL adapter lifecycle |
+| `server/email.ts` | Demo-only email adapter and configurable provider adapter |
+| `server/privacy.ts` | Shared doctor-read policy and correction policy types |
+| `server/patient-search.ts` | ID/full-name lookup helper |
+| `prisma/schema.prisma` | PostgreSQL entity and relationship model |
+| `prisma/migrations/` | Generated initial PostgreSQL migration |
+| `prisma/seed.ts` | Idempotent fictional demo accounts, memberships, patient, records and versions |
 
-## API controller and store
+## Authentication and authorization
 
-`SehatLinkController` holds a private `SehatLinkStore`. Store state uses arrays and `Map`; it is not injected as a durable repository. API routes are in [07 API documentation](07-api-documentation.md).
+The global `SessionAuthGuard` reads an HttpOnly cookie, hashes the opaque token, and resolves a non-revoked, unexpired database session and user. It ignores `x-demo-user-id` and other client-supplied identity headers. Controller routes then enforce patient ownership, active clinic membership, and professional registration as applicable.
 
-Authentication is not an HTTP guard or Passport strategy. Some routes look up `x-demo-user-id` using `store.actor()`. Other routes accept caller-supplied identity fields or have no actor check. Browser requests do not validate the token returned by login.
+The shared-record sequence is:
 
-## Consent read sequence
+1. Load a grant by grant/request ID from PostgreSQL.
+2. Verify active membership and professional registration for the grant clinic.
+3. Check active/revoked/expiry state and exact `x-purpose`.
+4. Build policy input from the grant's exact record IDs.
+5. Apply `authorizeRecordRead()` to each record and return current versions only.
+6. Persist an audit event. No record read uses Redis or an in-memory cache.
 
-```mermaid
-sequenceDiagram
-  participant D as Doctor UI
-  participant C as Controller.shared
-  participant S as In-memory store
-  participant P as authorizeRecordRead
-  D->>C: GET /shared-records/:consentId + demo user + purpose
-  C->>S: Resolve request, actor, patient records
-  loop Each patient record
-    C->>P: actor, request-as-consent, record, purpose
-    P-->>C: allow/deny
-  end
-  C->>S: Audit denied records; Map.set result
-  C-->>D: Authorized records or 403
-```
+## Clinical transaction patterns
 
-`authorizeRecordRead()` checks actor presence/role, clinic membership flag, active grant, patient, requester, clinic, grant date, purpose, exact record/category scope, and explicit IDs for sensitive categories. In this caller, `membershipActive` and `consentServiceAvailable` are passed as `true`; no external membership or consent service is contacted. A missing `x-purpose` header falls back to the request's stored purpose.
-
-## Correction sequence
-
-`POST /records/:id/correction-request` resolves the actor from the demo header, checks doctor/lab role and `originalAuthorId`, requires a reason, marks the existing record `SUPERSEDED`, appends a new copy with incremented version, and records an in-memory correction and audit row. It does not call `correctClinicalRecord()` in `server/privacy.ts`; that helper has separate unit coverage.
+Record creation creates a `MedicalRecord`, first `RecordVersion`, current-version pointer, audit, and outbox event within a transaction. Correction creates a new content-hashed version, marks the former version superseded, changes the current pointer, creates `RecordCorrection`, and writes audit/outbox entries without overwriting prior title/summary. Consent approval similarly creates the grant, exact grant-record joins, request status, audit, and outbox work transactionally.
 
 ## Validation and error handling
 
-Controller inputs are inline TypeScript shapes. No class-validator DTOs or global validation pipe were found. Most routes throw `HttpException`; frontend handling is inconsistent and many fetches use hard-coded payloads. Catch-and-notify behavior appears in doctor search only. There is no central exception-to-audit pipeline.
+Controllers use inline body types plus explicit checks; no global class-validator pipe is installed. NestJS exceptions return HTTP errors. The email adapter distinguishes demo-only from provider-confirmed delivery. Provider failure is surfaced in request notification status; other external notification delivery is not implemented.
 
-## Dependencies and runtime
+## Runtime and dependencies
 
-NestJS/Express, Helmet, Swagger, Prometheus client, `crypto`, and in-memory state are used in API startup. Prisma, Redis, KafkaJS, and MinIO packages are in the manifest but are not instantiated in source. Next.js serves all portals. See [implementation traceability](IMPLEMENTATION-TRACEABILITY.md).
+The API uses NestJS/Express, Prisma/PostgreSQL, bcryptjs, Node `crypto`, Helmet, Swagger, and prom-client. Redis, KafkaJS, and MinIO dependencies are not instantiated in runtime code. See [API documentation](07-api-documentation.md) and [service architecture](05-service-architecture.md).

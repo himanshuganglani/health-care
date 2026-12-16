@@ -4,40 +4,41 @@
 
 | Suite | Coverage |
 |---|---|
-| `tests/consent.test.ts` | Unit tests for policy helper: no consent, OTP != consent, exact scope, HIV-sensitive rule, clinic, expiry, revocation, cache bypass; correction-helper authorization/original preservation |
+| `tests/consent.test.ts` | Consent policy, sensitive categories, expiry/revocation, OTP-not-consent, and correction helper behavior |
+| `tests/backend-security.test.ts` | Session guard rejects demo identity headers; controller tests for no grant, approved exact records, sensitive record selection, clinic mismatch, expiry/revocation, OTP/session separation, correction versioning and author checks |
 | `tests/patient-search.test.ts` | ID/full-name lookup, case/whitespace, duplicate names, blank/partial/unknown query |
-| API integration | No HTTP/controller integration suite found |
-| Database/migration | No DB migration tests found |
-| Browser E2E | No browser automation suite found |
-| Kafka/provider | No producer, consumer, email/SMS or ABDM integration tests found |
-| Load/security | No load, penetration, or fuzz tests found |
+| PostgreSQL integration | Not available; controller tests mock Prisma |
+| Browser end-to-end | No browser automation suite |
+| Provider/outbox integration | No real email, SMS, or outbox-dispatcher tests |
 
 ## Commands
 
 ```bash
-npm test
+npm test -- --runInBand
 npm run typecheck
 npm run build:api
 npm run build
 ```
 
-Current observed verification for the repository code during this documentation task: `npm test` passed 2 suites / 13 tests; `npm run typecheck` passed; `npm run build:api` passed. The frontend production build was not rerun during the documentation task. Prior test output warns that `ts-jest` configuration under Jest `globals` is deprecated.
+In the current workspace, 3 Jest suites / 26 tests passed, TypeScript typecheck passed, API compilation passed, and the Next.js production build passed. Prisma schema validation and client generation passed. Docker Compose built and started locally; migration and seed completed, API readiness returned 200, and a manual HTTP flow through the web proxy verified login, identity-only search, patient-selected grant, scoped read, and immediate revocation. This is not an automated integration or browser test; restart persistence and real provider delivery remain untested.
+
+The Jest controller tests call application methods with mocked Prisma models. A separate local HTTP smoke flow exercised a real PostgreSQL database and cookie proxy, but does not establish broad PostgreSQL constraints/transaction behavior or production deployment readiness.
 
 ## Requirement traceability
 
-| Requirement | Existing evidence | Remaining test |
+| Requirement | Test evidence | Important limitation |
 |---|---|---|
-| Doctor denied before consent | `authorizeRecordRead` unit test | API route test with no grant |
-| OTP does not grant consent | Policy helper test uses `OTP_VERIFIED` | Send/verify API integration + confirm no grant |
-| Approved-record scope | Policy helper exact-record test | Approve via API then assert response records |
-| Sensitive HIV record hidden | Policy helper test | Full API/UI category disclosure test |
-| Cross-clinic denial | Policy helper test | Authenticated route integration with real membership |
-| Expired/revoked denial | Policy helper tests; prior runtime revoke check | Route test at exact expiry boundary and multi-instance semantics |
-| Cache cannot bypass revoke | Policy helper test | Test actual cache path; currently no cache-read path |
-| Correction preserves original | Helper test | Controller persistence and original-version integration test |
-| Another author cannot correct | Helper test | HTTP controller test for doctor/lab actor |
-| Name lookup | Helper unit tests | Controller HTTP test for 404/409 and encoding |
+| Doctor denied before consent | Controller test for absent grant | Mocked Prisma; no live DB |
+| OTP does not grant consent | Passwordless verification test asserts no consent grant is created | Does not exercise browser HTTP cookie flow |
+| Doctor reads only approved records | Controller test uses exact grant record | Mocked database relation |
+| Sensitive record requires explicit selection | Patient approval test persists selected HIV-related ID; shared-read test checks exact grant | No browser test of warning/accessibility |
+| Cross-clinic grant denial | Controller test rejects missing membership for grant clinic | Membership rows mocked |
+| Expired consent denies access | Controller test asserts denial and expiry update | No real transaction |
+| Revoked consent denies subsequent read | Controller test denies revoked grant and verifies no cache read | API currently has no Redis read path |
+| Original record preserved | Correction controller test checks prior content and new version creation | Persistence transaction mocked |
+| Other provider cannot amend | Controller authorization test | No HTTP role/session matrix |
+| Patient search does not return records | Search helper plus API design | No end-to-end request test |
 
-## Recommended additions
+## Next validation work
 
-Prioritize controller-level integration tests with isolated stores, then migrations against a disposable PostgreSQL instance, browser journey tests for request/approval/revoke, and role/tenant matrix tests. Add event, provider, rate-limit, concurrency, and load tests only after those systems exist. Do not treat helper unit tests as proof that all API routes enforce the same policy.
+Before any production-readiness claim, add a disposable PostgreSQL integration suite that applies migrations, seeds data, authenticates sessions through HTTP, creates/approves/revokes consent, checks immediate post-revocation reads, corrects records, and verifies persistence after API restart. Also test concurrent OTP use, OTP send limits, provider failure/confirmation, outbox retry behavior, and browser request/approval/revocation.

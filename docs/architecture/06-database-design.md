@@ -1,70 +1,69 @@
 # Database Design
 
-## Runtime persistence versus declared schema
+## Runtime persistence
 
-The API does not instantiate Prisma or connect to PostgreSQL. All live users, patients, records, requests, audit entries, OTP challenges, corrections, incidents, and cache values live in arrays/Maps in `SehatLinkStore` (`server/main.ts`). Process restart clears them.
+The API uses `PrismaService` with Prisma's PostgreSQL adapter. Core users, sessions, memberships, patients, records and versions, access requests/grants, audit events, corrections, incidents, OTP challenges, rate limits, and outbox events are persisted in PostgreSQL. Redis is not used as a consent authority or record cache.
 
-`prisma/schema.prisma` declares PostgreSQL models, but the migration set does not currently establish that schema. The initial migration creates only `Patient` and adds `email`. The privacy migration alters `MedicalRecord` and `RecordVersion` without creating them in the shown initial migration; it also contains malformed SQL (`"reporterId" TEXT NOT NOT NULL`). Treat schema/migrations as inconsistent, not deployable evidence of a working database.
+`prisma.config.ts` reads `DATABASE_URL`; the initial migration under `prisma/migrations/20261217000000_initial/` is generated from the current Prisma schema. Docker Compose waits for PostgreSQL, runs `prisma migrate deploy`, then runs the idempotent demo seed. Migration and seed execution succeeded locally; persistence across a container restart has not been tested.
 
-## Declared Prisma entities
+## Prisma entities
 
-| Model | Key fields / constraints | Declared relationships |
-|---|---|---|
-| `User` | CUID ID; unique username; passwordHash; role | Sessions, clinic memberships |
-| `Session` | CUID ID; userId; expiresAt; index userId | User |
-| `Clinic` | String ID; name; city | Members, professionals |
-| `ClinicMember` | userId, clinicId, role/status; unique user+clinic | User, Clinic |
-| `HealthcareProfessional` | registrationNumber unique; status | Clinic |
-| `Patient` | String ID; name, age, location; optional email/phoneHash/abhaId; emailVerified | Records, requests |
-| `MedicalRecord` | patientId, type, content summary, sensitivity, author/clinic, current status/version IDs | Patient, versions, consent/request record joins |
-| `RecordVersion` | recordId + version unique; contentHash, author/correction metadata | MedicalRecord |
-| `Consultation` | patientId, clinicianId, title, summary | No Prisma relation declared |
-| `AccessRequest` | patient/requester/clinic/purpose/status/expiry; index patient+status | Patient, records, grants |
-| `AccessRequestRecord` | requestId+recordId unique | Request, MedicalRecord |
-| `PasswordlessLoginChallenge` | email, otpHash, expiry, attempts, usedAt; index email+expiry | None |
-| `ConsentGrant` | request/patient/requester/clinic/status/expiry; index patient+status | Request, granted records |
-| `ConsentGrantRecord` | grantId+recordId unique | Grant, MedicalRecord |
-| `AuditLog` | action, actor, optional patient/correlation, details; patient+created index | No relation declared |
-| `OutboxEvent` | aggregate, event type/version, JSON payload, status/attempts | No relation declared |
-| `ConsumerInbox` | ID + consumerName unique; processedAt | No relation declared |
-| `RecordCorrection` | original/new record IDs, reason, author/corrector/approver | No Prisma relations declared |
-| `ClinicalIncident` | record/category/description/reporter/status/liability/resolvedAt | No Prisma relation declared |
+| Model | Purpose |
+|---|---|
+| `User` | Unique login name/email, display name, bcrypt password hash, role, verified email state |
+| `Session` | Hashed opaque session token, expiry and revocation linked to a user |
+| `Clinic` | Healthcare organization and city |
+| `ClinicMember` | User/clinic relationship, role and active/suspended/revoked status |
+| `HealthcareProfessional` | Active professional registration for a user and clinic |
+| `Patient` | Patient identity, optional verified email, account link and record relationships |
+| `MedicalRecord` | Patient, type, sensitivity, author, clinic, date, current-version pointer |
+| `RecordVersion` | Immutable clinical content/version hash, author, correction metadata and prior-version link |
+| `Consultation` | Patient/clinician consultation model; current record routes use `MedicalRecord` versions instead |
+| `AccessRequest` | Patient/requester/clinic/purpose/categories, requested record date range, status and expiry |
+| `AccessRequestRecord` | Optional request-specific record join; current requests primarily scope by categories/date range |
+| `PasswordlessLoginChallenge` | Login-only email challenge hash, expiry, attempt count and one-time-use timestamp |
+| `OtpRateLimit` | HMAC identifier/action and database-backed rate-limit window |
+| `ConsentGrant` | Patient-approved requester/clinic/purpose/time interval |
+| `ConsentGrantRecord` | Exact record IDs selected by the patient for a grant |
+| `AuditLog` | Minimized event type, actor, optional patient/request, details and timestamp |
+| `OutboxEvent` | Persisted workflow/notification event metadata, attempts and publication status |
+| `ConsumerInbox` | Idempotent consumer event key; no consumer is currently connected |
+| `RecordCorrection` | Correction reason, original/correcting/approving user, previous and new version references |
+| `ClinicalIncident` | Incident category, description, reporter, status and resolution fields |
 
-The runtime TypeScript `MedicalRecord`/`AccessRequest` interfaces are not the Prisma types and do not round-trip to these models.
+Important unique constraints include usernames/emails, user/clinic membership, professional registration, `(recordId, version)`, grant/request, rate-limit identity/action, and exact grant-record joins. Prisma foreign keys protect the main user, clinic, patient, record, consent, correction, and incident relationships.
 
-## Declared relationships
+## Main relationships
 
 ```mermaid
 erDiagram
-  User ||--o{ Session : has
+  User ||--o{ Session : authenticates
   User ||--o{ ClinicMember : joins
   Clinic ||--o{ ClinicMember : contains
   Clinic ||--o{ HealthcareProfessional : registers
   Patient ||--o{ MedicalRecord : owns
-  Patient ||--o{ AccessRequest : receives
   MedicalRecord ||--o{ RecordVersion : versions
-  AccessRequest ||--o{ AccessRequestRecord : scopes
-  MedicalRecord ||--o{ AccessRequestRecord : requested
-  AccessRequest ||--o{ ConsentGrant : may_create
+  Patient ||--o{ AccessRequest : receives
+  AccessRequest ||--o| ConsentGrant : may_create
   ConsentGrant ||--o{ ConsentGrantRecord : grants
   MedicalRecord ||--o{ ConsentGrantRecord : shared
+  RecordVersion ||--o{ RecordCorrection : correction_history
+  MedicalRecord ||--o{ ClinicalIncident : incident
 ```
 
-The diagram reflects Prisma relation fields only. Several models have scalar IDs but no foreign-key relation; the runtime in-memory code does not enforce database constraints.
+The current request flow records the requested category/date scope; patient approval creates a separate grant with exact selected record IDs. Doctor reads use those grant-record rows rather than a category-wide shortcut.
 
-## Keys, indexes, tenancy and retention
+## Migrations and demo data
 
-Declared unique constraints: `User.username`, `ClinicMember(userId, clinicId)`, `HealthcareProfessional.registrationNumber`, `RecordVersion(recordId, version)`, `AccessRequestRecord(requestId, recordId)`, `ConsentGrantRecord(grantId, recordId)`, and `ConsumerInbox(id, consumerName)`. Declared indexes appear in the model table. No tenant isolation policy, row-level security, retention job, backup policy, or migration deployment pipeline was found.
-
-## Migration assessment
-
-| Artifact | Observed content | Assessment |
+| Artifact | Role | Validation state |
 |---|---|---|
-| `20261216000000_initial/migration.sql` | Creates `Patient`; adds `email` | Does not create most Prisma models |
-| `20261216000001_privacy/migration.sql` | Alters `Patient`, `MedicalRecord`, `RecordVersion`; creates `RecordCorrection` and `ClinicalIncident` | References tables absent in initial migration; malformed `NOT NOT NULL`; does not reconcile to full Prisma schema |
+| `prisma.config.ts` | Prisma 7 datasource URL and seed command | Configured |
+| `prisma/migrations/migration_lock.toml` | PostgreSQL provider declaration | Present |
+| `prisma/migrations/20261217000000_initial/migration.sql` | Complete initial schema from Prisma | Generated; PostgreSQL execution not verified |
+| `prisma/seed.ts` | Fictional accounts, clinic memberships, patient, sample records and initial versions | Idempotent code; execution not verified |
 
-Do not run these migrations against production. A clean schema baseline, forward-only migrations, constraints, and migration tests are required before database adoption.
+The sample patient is `SL-10024`; sample record content is fictional. Seed passwords are bcrypt-hashed. Seeding does not create access requests or consent grants.
 
-## Data ownership target
+## Operational limits
 
-Recommended authoritative ownership is PostgreSQL for identity, clinic membership, patient records, versions, requests/grants, and audit records. Redis should remain non-authoritative; object storage should hold encrypted documents with metadata and access control. This target is not wired.
+No PostgreSQL row-level security, production backup/restore process, retention job, dedicated migration CI, outbox dispatcher, or object-document storage integration is configured. Compose contains Redis/Kafka/MinIO services as scaffolding, but the API does not use them. Do not treat schema validation alone as proof that the migration was applied successfully.

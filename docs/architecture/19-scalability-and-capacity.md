@@ -2,7 +2,7 @@
 
 ## Measured capacity
 
-None. The repository has no load-test results, production traffic, latency objectives, or database throughput measurements. In-memory arrays, per-request record filtering, and single-process state are prototype limits, not capacity claims.
+None. The repository has no load-test results, production traffic, latency objectives, or database throughput measurements. PostgreSQL-backed records and consent are persistent in the implementation, but connection-pool sizing and query throughput have not been measured.
 
 ## Planning assumptions (illustrative only)
 
@@ -21,19 +21,19 @@ Validate these assumptions with pilot partners. They are placeholders for archit
 
 ## Growth and bottlenecks
 
-- Current API state grows in JavaScript arrays and is neither durable nor shared across replicas.
-- `shared()` scans all records for a patient and checks each policy in-process.
-- Search is in-memory exact match; no database index is used.
-- Audit history is unbounded in process memory.
-- OTP challenges and request status vanish at restart.
+- The API is a single modular NestJS process; it relies on PostgreSQL for shared state across processes.
+- Shared-record reads load the current grant and exact grant-record rows before authorization; query plans and indexes are not benchmarked.
+- Patient name search uses PostgreSQL case-insensitive equality; a patient-name index is declared, but its query plan has not been measured.
+- Audit history is persisted, but retention/partitioning is not configured.
+- OTP challenges and access requests are stored in PostgreSQL.
 - The Compose broker/cache/object store do not currently improve throughput because they are unused.
 
 ## Target capacity work
 
 1. Establish workload and retention assumptions per tenant and record type.
-2. Move records/consent/audit to a measured PostgreSQL design; index patient, clinic, status, date, and grant lookups.
-3. Keep API instances stateless and make revocation checks consistent across replicas.
-4. Add bounded worker concurrency for notifications only after an outbox exists.
+2. Measure PostgreSQL query plans and connection pool; add indexes only where profiling supports them.
+3. Keep API instances stateless and test revocation consistency across real database connections.
+4. Add bounded worker concurrency for notifications after implementing an outbox dispatcher.
 5. Size object storage from measured file count, average size, retention, and replication policy.
 6. Load-test authorization hot paths, search, timeline pagination, and revocation latency.
 

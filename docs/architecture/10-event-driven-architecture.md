@@ -2,13 +2,13 @@
 
 ## Repository evidence
 
-KafkaJS is listed in `package.json`, and Docker Compose starts a single Kafka broker. No source imports KafkaJS, creates a producer/consumer, names a topic, or starts a worker. `OutboxEvent` and `ConsumerInbox` exist only in `prisma/schema.prisma`; no runtime code reads or writes them.
+KafkaJS is listed in `package.json`, and Docker Compose starts a single Kafka broker. No source imports KafkaJS, creates a producer/consumer, names a topic, or starts a worker. API transactions write `OutboxEvent` rows for access-request, consent, record, and correction changes. `ConsumerInbox` has no runtime consumer.
 
-**Current event inventory:** none. Controller actions append some in-memory audit rows and update Prometheus counters/gauges synchronously; these are not Kafka events.
+**Current event inventory:** persisted PostgreSQL outbox rows only. They are metadata/work items, not Kafka messages or proof of notification delivery. Request email is attempted directly after the request transaction; approval, revoke, correction, incident notification, and other outbox events have no dispatcher.
 
 ## Not implemented
 
-There are no topic names, event schemas, partition keys, schema registry/version policy, transactional outbox, consumer idempotency, retry/DLQ, ordering, replay, or poison-message handling. Do not infer these from the dependency or Compose service.
+There are no topic names, event schemas, partition keys, schema registry/version policy, publisher, consumer idempotency, retry/DLQ, ordering, replay, or poison-message handling. The transactional outbox table is present and written by selected API workflows, but no publisher consumes it. Do not infer Kafka operation from the dependency or Compose service.
 
 ## Proposed event boundary
 

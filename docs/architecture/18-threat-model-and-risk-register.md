@@ -1,33 +1,32 @@
 # Threat Model and Risk Register
 
-This is a repository-grounded, high-level risk register, not a penetration test. Likelihood reflects exposure in the current demo shape, not measured incident probability.
+This is a repository-grounded, high-level risk register, not a penetration test. The local PostgreSQL/Compose stack and a scripted consent flow were exercised; this does not establish production deployment security.
 
-| Threat | Likelihood / impact | Existing mitigation | Detection | Residual risk / next step |
-|---|---|---|---|---|
-| Unauthorised medical-record read | High / Critical | Shared-record helper; patient-owned timeline guard | Some denied reads audited in memory | Other routes expose data; add route-wide auth and integration tests |
-| Patient identity mismatch | High / High | Exact ID/full-name lookup; duplicate names return 409 | No durable identity event | No proofing, duplicate resolution, or verified matching |
-| Insider or excessive staff access | High / High | Consent scope for shared reads | Basic audit entries | Demo headers, unprotected audit/list routes; deploy RBAC and immutable audit |
-| OTP abuse or account discovery | High / High | Five attempts per challenge, expiry, HMAC | OTP audit action | No rate limiting/provider; send endpoint reveals unknown email as 404; add limits and privacy-preserving responses |
-| Stolen/forged session | Critical / Critical | None beyond demo identity mapping | None | Token not validated; replace with signed/session-based auth and CSRF controls |
-| Cross-tenant/clinic access | High / Critical | Shared policy compares clinic IDs | Denial audit | Membership is hard-coded true in caller; validate real active membership |
-| Consent bypass or purpose misuse | High / Critical | Scope/expiry/requester checks in policy | Some denials logged | Purpose header defaults to request purpose; correct all data reads, bind purpose to encounter |
-| Stale cache after revoke | Medium / Critical | Shared read rechecks current in-memory consent; Map not read | Runtime test covers subsequent denial | Multi-instance state absent; persistent authority needed |
-| Sensitive category disclosure | High / Critical | Exact record ID required for sensitive read | Unit policy test | Patient search/list and AI/audit endpoints are not consistently protected |
-| Malicious file upload | Not currently exposed / High if added | No upload route | None | Define quarantine, file type/size policy, malware scanning before enabling uploads |
-| Clinical record tampering | High / Critical | Correction route retains original content | In-memory correction audit | Other write routes unauthenticated; original status mutable; durable append-only versions required |
-| Kafka event leakage | Not currently exposed / High if added | No Kafka client | None | Define PHI-minimized contracts and broker ACLs before use |
-| Provider compromise / false delivery claim | Medium / High | No real provider configured | Demo response identifies in-app mode | No adapter or delivery receipt; avoid claiming real delivery |
-| Data loss / disclosure | High / Critical | None for durability; Helmet for headers | Process metrics | In-memory data, no backup/encryption/access policy; no real patient data |
-| API abuse / denial of service | Medium / High | Helmet and CORS | Default process metrics | No general rate/body limits; add gateway controls and endpoint budgets |
+| Threat | Existing mitigation | Residual risk / next step |
+|---|---|---|
+| Unauthorized record read | Global session guard; patient-owned timeline; consent+membership rechecked from PostgreSQL for each doctor read; unauthorized attempts audited | Run full HTTP/database authorization matrix and independent security review |
+| Forged client identity | User identity comes from an opaque session cookie and database session; demo headers are ignored | Add production cookie/origin/CSRF deployment tests and session lifecycle monitoring |
+| Cross-clinic access | Current active membership and professional registration must match the grant's clinic | Test against real database constraints and concurrent membership revocation |
+| Consent bypass or purpose misuse | Patient approval creates exact selected record scope; shared read requires matching purpose, requester, clinic, status and expiry | Define purpose-to-encounter policy and test all routes that may read records |
+| Stale cache after revoke | No Redis or in-process cache is used for shared reads; each read consults PostgreSQL | Verify with real database connections and multiple API processes |
+| Sensitive category disclosure | Search returns only ID/name; patient selects exact records; sensitive categories cannot be granted by category shortcut | Test all future search/export/AI endpoints before introducing them |
+| OTP abuse/account enumeration | HMAC challenge, expiry, attempt ceiling, one-time use, database send limit | Password login has no dedicated throttle; unknown email response and provider error timing need review |
+| Session theft | Random opaque token, HttpOnly/SameSite cookie, SHA-256 hash stored in database, expiry/revocation | TLS, cookie domain/origin configuration, CSRF/abuse review, secure session storage in browser absent only because cookie |
+| Clinical record tampering | Corrections create a new content version and preserve old content; author/membership authorization; audit | No independent approval policy, database immutability trigger, or real transaction test |
+| Incorrect incident liability | Incident categories remain separate; `liabilityAssigned` defaults false | No investigation queue, independent reviewer, recall workflow, or notification worker |
+| Notification failure or false delivery | Demo mode reports no delivery; production email requires provider confirmation; request notification status is surfaced; outbox persists other work | No outbox dispatcher/retry for approval/revoke/correction; no SMS adapter |
+| Malicious file upload | No upload route exists | Define quarantine, file type/size policy, malware scanning, encryption, and access controls before adding upload |
+| Data loss/disclosure | PostgreSQL is the runtime persistence authority; audit details avoid OTP/password/token/record content | Migration/seed passed locally; container restart behavior not tested; no backup/restore drills, retention policy, or production encryption review |
+| API abuse / denial of service | OTP send and attempt limits; Helmet | No general HTTP rate limit, body-size budget, or load test |
+| Third-party event leakage | No Kafka client or broker event publishing | Keep event payloads minimized; define ACLs and schema policy before enabling Kafka |
 
 ## Trust boundaries
 
-1. Browser inputs and demo headers are untrusted.
-2. Next.js rewrite is transport plumbing, not authentication.
-3. API memory is volatile and single-process.
-4. Compose dependencies are not currently connected.
-5. External email, SMS, ABDM, AI, and file providers are absent.
+1. Browser inputs and unauthenticated login/OTP requests are untrusted.
+2. The Next.js rewrite is transport plumbing; authentication is enforced by the API session guard.
+3. PostgreSQL is authoritative for sessions, memberships, consent, records, and audit.
+4. Redis/Kafka/MinIO Compose services are not used by application authorization.
+5. Email provider credentials and delivery responses are external trust boundaries.
+6. Outbox rows are persisted work, not evidence that downstream notifications were delivered.
 
-## Priority
-
-Before any real clinical data: replace demo authentication; protect all patient/audit/AI/search/write routes; repair and apply durable migrations; add tenant membership verification; add integration tests; establish key management, audit retention, backup/recovery, and incident response. Review with qualified privacy, security, clinical, and legal owners.
+Use only fictional demo data. Before real clinical data, complete live database and browser tests, production secret/TLS/backup controls, an independent security assessment, incident response, and review by qualified privacy, security, clinical, and legal owners.

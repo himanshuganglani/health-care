@@ -1,40 +1,31 @@
 # Authentication and Security
 
-## Authentication observed
+## Authentication
 
-`POST /auth/login` checks an in-memory username/password pair and returns a string such as `demo-doctor-b`. Passwords in the fixture are plaintext. `POST /auth/passwordless/send-otp` and `/verify-otp` implement a separate in-memory login challenge using Node `crypto` HMAC and random integers, five-minute expiry, and a five-attempt ceiling. With `DEMO_EMAIL_INBOX=true`, the code returns a fixed OTP in the response. No email provider sends it. The patient/doctor page does not use this OTP flow.
+Protected NestJS routes use a global `SessionAuthGuard`. Login verifies bcrypt password hashes and issues a random 256-bit opaque token in an HttpOnly, SameSite=Strict cookie. Only a SHA-256 token hash is stored in the `Session` table; the raw token is not returned in JSON. Sessions expire after eight hours and logout revokes the current database session.
 
-The login token is not a signed JWT/session and is not checked by controllers. Selected routes instead trust the caller-provided `x-demo-user-id`; several frontend requests hard-code that value. Sign-out navigates to `/` but no session is invalidated.
+Identity and role are derived from the session's database user. The API does not trust `x-demo-user-id`, `x-demo-role`, or client-supplied requester identity. Public routes are health checks, login/passwordless login, metrics, and adapter status.
 
 ## Authorization
 
-Some consent routes check actor role and patient/requester/clinic IDs. Patient timeline checks patient ownership. Shared record retrieval calls `authorizeRecordRead()`. Other routes—including patient lookup/list, record creation, lab report creation, audit, AI summary, and ABDM status—do not enforce equivalent authentication or authorization. See [API documentation](07-api-documentation.md) and [threat register](18-threat-model-and-risk-register.md).
+Doctor search returns only patient identity fields and requires an active clinic membership and professional registration. Patient timeline reads require the patient's own linked session. Doctor record reads re-check active clinic membership, consent grant, requester identity, purpose, expiry, exact record ID, record state, and sensitivity in PostgreSQL for every request. Clinic accounts are limited to patient-profile creation; lab accounts can create lab records but cannot read timelines.
 
-## OTP, rate limiting, and notifications
+Consent is not inferred from authentication. A successful login OTP only creates a session. Patient approval is a separate, signed-in API action that transactionally persists the selected exact records and grant.
 
-OTP HMAC uses `OTP_HMAC_PEPPER` or a demo fallback. Attempt limits are per challenge only; no IP/account send rate limit or lockout across challenges was found. OTP values are not written to the audit event, but the demo API returns the OTP when configured. No SMS or production email adapter exists. `DEMO_SMS_INBOX` is configuration only.
+## OTP and email
 
-The OTP audit detail says it was “delivered via configured demo email adapter,” although no adapter or delivery call exists; failed verification attempts are not audited. Treat the response and audit wording as prototype behavior, not delivery evidence.
+Passwordless login OTP uses `crypto.randomInt`, HMAC-SHA256 with a required `OTP_HMAC_PEPPER` of at least 32 characters, five-minute expiry, up to five verification attempts, one-time use, and a database-backed limit of five send attempts per email/action per 15-minute window. Login challenges and consent grants are separate models; there is no consent OTP.
+
+With `DEMO_EMAIL_INBOX=true`, the API returns a clearly labelled random test code to the demo UI; no email is sent. A configurable HTTP email provider requires `EMAIL_PROVIDER_URL`, `EMAIL_PROVIDER_API_KEY`, and `EMAIL_FROM`. The API reports confirmed delivery only after an HTTP-success response containing `{ "accepted": true }`. Access-request emails go only to a patient email marked verified. There is no SMS adapter.
+
+OTP values, passwords, raw session tokens, and full medical records are not included in audit details. The outbox records workflow work, but there is no dispatcher for approval/revocation/correction notifications.
 
 ## Transport, secrets and data protection
 
-The API uses Helmet and localhost-only CORS patterns. No application TLS termination, field-level encryption, encryption-at-rest configuration, secrets manager, object-store signed URL, or key rotation implementation was found. `.env.example` contains local placeholder credentials and a replace-me OTP pepper; it is not a deployment secret store.
+Helmet is enabled. SameSite=Strict and HttpOnly protect the session cookie; `Secure` defaults on in production and can be controlled with `SESSION_COOKIE_SECURE`. Compose defaults this to `false` for the HTTP-only local demo, so that setting must not be used in a real deployment; production must use HTTPS and `SESSION_COOKIE_SECURE=true`. The API's CORS allowlist is limited to localhost origins for local use. Compose uses a `.env`-provided OTP pepper. TLS termination, secrets-manager integration, database field encryption, key rotation, backups, and production origin policy still need deployment-specific design.
 
-## Threat model boundaries
+## Security test evidence and limits
 
-The current deployment is suitable only for fictional local demonstration. Demo headers are spoofable, in-memory state is volatile, access checks are not uniformly applied, and the database schema is not connected. Do not process real patient information.
+Current Jest tests exercise `SessionAuthGuard` and controller methods with mocked Prisma objects, plus policy and search helpers. They cover spoofed identity headers, OTP/session separation, absent/restricted/expired/revoked grants, exact selected records including sensitive data, clinic membership, correction versioning, and provider ownership.
 
-| Control area | Implemented | Gap / recommendation |
-|---|---|---|
-| Secure headers | Helmet | Add verified TLS edge and reviewed CSP/security headers |
-| Passwordless OTP | API challenge helper | Real provider, delivery confirmation, rate limits, secure sessions |
-| Consent reads | Policy helper and route | Persist authoritative state; integration-test every read route |
-| Audit | In-memory strings | Durable append-only audit, protected access, PHI minimization |
-| Clinic membership | Demo actor field | Verified active membership from authoritative tenant store |
-| Database access | None at runtime | Repair schema/migrations, least-privilege DB identity, backups |
-| Secret handling | Env placeholders | Secret manager, rotation, no demo defaults in production |
-| API input | Inline types | DTO validation, body limits, consistent errors and authorization |
-
-## Security test expectations
-
-Add route-level tests using authenticated sessions for each role, cross-clinic and cross-patient cases, missing purpose/scope, expired/revoked grants, unknown record IDs, and unauthorized write endpoints. Existing policy unit tests do not establish end-to-end authentication.
+The tests do not replace a maintained HTTP integration suite. A local Docker/PostgreSQL stack successfully ran migrations and seed; password login and cookie handling through the Next.js proxy were exercised. Cross-process persistence and automated browser behavior remain unverified. Password login has no dedicated general rate limiter; no SMS, production identity proofing, tenant row-level security, or external security assessment is implemented.

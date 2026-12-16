@@ -4,238 +4,426 @@ generator client {
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  PATIENT
+  DOCTOR
+  CLINIC
+  LAB
+}
+
+enum MembershipStatus {
+  ACTIVE
+  SUSPENDED
+  REVOKED
+}
+
+enum RecordType {
+  CONSULTATION
+  PRESCRIPTION
+  LAB_REPORT
+}
+
+enum Sensitivity {
+  GENERAL
+  LABORATORY
+  MEDICATION
+  MENTAL_HEALTH
+  HIV_RELATED
+  SEXUAL_REPRODUCTIVE_HEALTH
+  OTHER_SENSITIVE
+}
+
+enum RecordStatus {
+  CURRENT
+  SUPERSEDED
+}
+
+enum AccessRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+  CANCELLED
+}
+
+enum ConsentStatus {
+  ACTIVE
+  REVOKED
+  EXPIRED
+}
+
+enum IncidentStatus {
+  OPEN
+  INVESTIGATING
+  RESOLVED
+  DISMISSED
+}
+
+enum IncidentSeverity {
+  LOW
+  MODERATE
+  HIGH
+  CRITICAL
+}
+
+enum IncidentCategory {
+  PRESCRIPTION_ERROR
+  DISPENSING_ERROR
+  LABORATORY_ERROR
+  WRONG_MEDICATION
+  WRONG_DOSAGE
+  WRONG_PATIENT
+  INCORRECT_LAB_RESULT
+  INCORRECT_REPORT
+  OTHER
 }
 
 model User {
-  id String @id @default(cuid())
-  username String @unique
-  passwordHash String
-  role String
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  sessions Session[]
-  memberships ClinicMember[]
+  id                  String                   @id @default(cuid())
+  username            String                   @unique
+  displayName         String
+  email               String                   @unique
+  emailVerified       Boolean                  @default(false)
+  passwordHash        String
+  role                UserRole
+  createdAt           DateTime                 @default(now())
+  updatedAt           DateTime                 @updatedAt
+  sessions            Session[]
+  memberships         ClinicMember[]
+  patientProfile      Patient?                 @relation("PatientAccount")
+  authoredRecords     MedicalRecord[]          @relation("RecordAuthor")
+  authoredVersions    RecordVersion[]          @relation("VersionAuthor")
+  correctedVersions   RecordVersion[]          @relation("VersionCorrector")
+  approvedVersions    RecordVersion[]          @relation("VersionApprover")
+  requestsMade        AccessRequest[]          @relation("RequestRequester")
+  grantsReceived      ConsentGrant[]           @relation("GrantRequester")
+  correctionsMade     RecordCorrection[]       @relation("CorrectionActor")
+  correctionsAuthored RecordCorrection[]       @relation("CorrectionAuthor")
+  correctionsApproved RecordCorrection[]       @relation("CorrectionApprover")
+  incidentsReported   ClinicalIncident[]       @relation("IncidentReporter")
+  incidentsResolved   ClinicalIncident[]       @relation("IncidentResolver")
+  auditEvents         AuditLog[]               @relation("AuditActor")
+  consultations       Consultation[]
+  professionals       HealthcareProfessional[]
+
   @@index([role])
 }
 
 model Session {
-  id String @id @default(cuid())
-  userId String
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
   expiresAt DateTime
-  createdAt DateTime @default(now())
-  user User @relation(fields: [userId], references: [id])
-  @@index([userId])
-}
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-model ClinicMember {
-  id String @id @default(cuid())
-  userId String
-  clinicId String
-  role String
-  status String @default("ACTIVE")
-  createdAt DateTime @default(now())
-  user User @relation(fields: [userId], references: [id])
-  clinic Clinic @relation(fields: [clinicId], references: [id])
-  @@unique([userId, clinicId])
+  @@index([userId, expiresAt])
 }
 
 model Clinic {
-  id String @id
-  name String
-  city String
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  members ClinicMember[]
+  id            String                   @id
+  name          String
+  city          String
+  createdAt     DateTime                 @default(now())
+  updatedAt     DateTime                 @updatedAt
+  members       ClinicMember[]
   professionals HealthcareProfessional[]
+  records       MedicalRecord[]
+  requests      AccessRequest[]
+  grants        ConsentGrant[]
+}
+
+model ClinicMember {
+  id        String           @id @default(cuid())
+  userId    String
+  clinicId  String
+  role      UserRole
+  status    MembershipStatus @default(ACTIVE)
+  createdAt DateTime         @default(now())
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clinic    Clinic           @relation(fields: [clinicId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, clinicId])
+  @@index([clinicId, role, status])
 }
 
 model HealthcareProfessional {
-  id String @id @default(cuid())
-  clinicId String
-  name String
-  registrationNumber String @unique
-  status String @default("ACTIVE")
-  clinic Clinic @relation(fields: [clinicId], references: [id])
-  @@index([clinicId])
+  id                 String   @id @default(cuid())
+  userId             String
+  clinicId           String
+  registrationNumber String   @unique
+  status             String   @default("ACTIVE")
+  createdAt          DateTime @default(now())
+  user               User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  clinic             Clinic   @relation(fields: [clinicId], references: [id], onDelete: Restrict)
+
+  @@index([clinicId, status])
 }
 
 model Patient {
-  id String @id
-  name String
-  age Int
-  location String
-  email String?
-  emailVerified Boolean @default(false)
-  phoneHash String?
-  abhaId String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  records MedicalRecord[]
-  requests AccessRequest[]
+  id            String          @id
+  name          String
+  age           Int
+  location      String
+  email         String?         @unique
+  emailVerified Boolean         @default(false)
+  phoneHash     String?
+  abhaId        String?         @unique
+  userId        String?         @unique
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+  user          User?           @relation("PatientAccount", fields: [userId], references: [id], onDelete: SetNull)
+  records       MedicalRecord[]
+  consultations Consultation[]
+  requests      AccessRequest[]
+  grants        ConsentGrant[]
+  auditEvents   AuditLog[]
+
+  @@index([name])
 }
 
 model MedicalRecord {
-  id String @id @default(cuid())
-  patientId String
-  type String
-  title String
-  summary String
-  sensitivity String @default("GENERAL")
+  id               String                @id @default(cuid())
+  patientId        String
+  type             RecordType
+  sensitivity      Sensitivity           @default(GENERAL)
   originalAuthorId String
-  clinicId String
-  currentStatus String @default("CURRENT")
-  currentVersionId String?
-  clinicianId String?
-  status String @default("ACTIVE")
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  patient Patient @relation(fields: [patientId], references: [id])
-  versions RecordVersion[]
-  consentRecords ConsentGrantRecord[]
+  clinicId         String
+  currentVersionId String?               @unique
+  currentStatus    RecordStatus          @default(CURRENT)
+  date             DateTime              @default(now())
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
+  patient          Patient               @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  originalAuthor   User                  @relation("RecordAuthor", fields: [originalAuthorId], references: [id], onDelete: Restrict)
+  clinic           Clinic                @relation(fields: [clinicId], references: [id], onDelete: Restrict)
+  versions         RecordVersion[]       @relation("RecordVersions")
+  currentVersion   RecordVersion?        @relation("CurrentVersion", fields: [currentVersionId], references: [id], onDelete: SetNull)
   requestedRecords AccessRequestRecord[]
-  @@index([patientId, type])
+  consentRecords   ConsentGrantRecord[]
+  corrections      RecordCorrection[]
+  incidents        ClinicalIncident[]
+
+  @@index([patientId, type, currentStatus])
+  @@index([patientId, sensitivity, date])
+  @@index([clinicId, date])
 }
 
 model RecordVersion {
-  id String @id @default(cuid())
-  recordId String
-  version Int
-  contentHash String
-  title String
-  summary String
-  status String @default("SUPERSEDED")
-  originalAuthorId String
-  correctingUserId String?
-  correctionReason String?
-  previousVersionId String?
-  approvingUserId String?
-  createdAt DateTime @default(now())
-  record MedicalRecord @relation(fields: [recordId], references: [id])
+  id                 String             @id @default(cuid())
+  recordId           String
+  version            Int
+  contentHash        String
+  title              String
+  summary            String
+  status             RecordStatus       @default(CURRENT)
+  originalAuthorId   String
+  correctingUserId   String?
+  correctionReason   String?
+  previousVersionId  String?
+  approvingUserId    String?
+  createdAt          DateTime           @default(now())
+  record             MedicalRecord      @relation("RecordVersions", fields: [recordId], references: [id], onDelete: Restrict)
+  currentFor         MedicalRecord?     @relation("CurrentVersion")
+  originalAuthor     User               @relation("VersionAuthor", fields: [originalAuthorId], references: [id], onDelete: Restrict)
+  correctingUser     User?              @relation("VersionCorrector", fields: [correctingUserId], references: [id], onDelete: Restrict)
+  approvingUser      User?              @relation("VersionApprover", fields: [approvingUserId], references: [id], onDelete: Restrict)
+  previousVersion    RecordVersion?     @relation("VersionChain", fields: [previousVersionId], references: [id], onDelete: Restrict)
+  nextVersions       RecordVersion[]    @relation("VersionChain")
+  correctionPrevious RecordCorrection[] @relation("CorrectionPrevious")
+  correctionNew      RecordCorrection?  @relation("CorrectionNew")
+
   @@unique([recordId, version])
+  @@index([recordId, status])
 }
 
 model Consultation {
-  id String @id @default(cuid())
-  patientId String
+  id          String   @id @default(cuid())
+  patientId   String
   clinicianId String
-  title String
-  summary String
-  createdAt DateTime @default(now())
-}
+  title       String
+  summary     String
+  createdAt   DateTime @default(now())
+  patient     Patient  @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  clinician   User     @relation(fields: [clinicianId], references: [id], onDelete: Restrict)
 
-model AccessRequest {
-  id String @id @default(cuid())
-  patientId String
-  requesterId String
-  clinicId String
-  purpose String
-  status String
-  expiresAt DateTime
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  patient Patient @relation(fields: [patientId], references: [id])
-  records AccessRequestRecord[]
-  grants ConsentGrant[]
-  @@index([patientId, status])
-}
-
-model AccessRequestRecord {
-  id String @id @default(cuid())
-  requestId String
-  recordId String
-  request AccessRequest @relation(fields: [requestId], references: [id])
-  record MedicalRecord @relation(fields: [recordId], references: [id])
-  @@unique([requestId, recordId])
-}
-
-model PasswordlessLoginChallenge {
-  id String @id @default(cuid())
-  email String
-  otpHash String
-  expiresAt DateTime
-  attempts Int @default(0)
-  usedAt DateTime?
-  createdAt DateTime @default(now())
-  @@index([email, expiresAt])
-}
-
-model ConsentGrant {
-  id String @id @default(cuid())
-  requestId String
-  patientId String
-  requesterId String
-  clinicId String
-  status String
-  expiresAt DateTime
-  createdAt DateTime @default(now())
-  request AccessRequest @relation(fields: [requestId], references: [id])
-  records ConsentGrantRecord[]
-  @@index([patientId, status])
-}
-
-model ConsentGrantRecord {
-  id String @id @default(cuid())
-  grantId String
-  recordId String
-  grant ConsentGrant @relation(fields: [grantId], references: [id])
-  record MedicalRecord @relation(fields: [recordId], references: [id])
-  @@unique([grantId, recordId])
-}
-
-model AuditLog {
-  id String @id @default(cuid())
-  action String
-  actorId String
-  patientId String?
-  details String
-  correlationId String?
-  createdAt DateTime @default(now())
   @@index([patientId, createdAt])
 }
 
+model AccessRequest {
+  id                  String                @id @default(cuid())
+  patientId           String
+  requesterId         String
+  clinicId            String
+  purpose             String
+  requestedCategories Sensitivity[]         @default([])
+  status              AccessRequestStatus   @default(PENDING)
+  recordFrom          DateTime?
+  recordThrough       DateTime?
+  startsAt            DateTime
+  expiresAt           DateTime
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+  patient             Patient               @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  requester           User                  @relation("RequestRequester", fields: [requesterId], references: [id], onDelete: Restrict)
+  clinic              Clinic                @relation(fields: [clinicId], references: [id], onDelete: Restrict)
+  records             AccessRequestRecord[]
+  grant               ConsentGrant?
+  auditEvents         AuditLog[]
+
+  @@index([patientId, status, createdAt])
+  @@index([requesterId, status])
+  @@index([clinicId, status])
+}
+
+model AccessRequestRecord {
+  id        String        @id @default(cuid())
+  requestId String
+  recordId  String
+  request   AccessRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  record    MedicalRecord @relation(fields: [recordId], references: [id], onDelete: Restrict)
+
+  @@unique([requestId, recordId])
+  @@index([recordId])
+}
+
+model PasswordlessLoginChallenge {
+  id        String    @id @default(cuid())
+  email     String
+  otpHash   String
+  expiresAt DateTime
+  attempts  Int       @default(0)
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([email, expiresAt])
+}
+
+model OtpRateLimit {
+  id              String   @id @default(cuid())
+  identifierHash  String
+  action          String
+  attempts        Int      @default(0)
+  windowStartedAt DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([identifierHash, action])
+  @@index([action, windowStartedAt])
+}
+
+model ConsentGrant {
+  id          String               @id @default(cuid())
+  requestId   String               @unique
+  patientId   String
+  requesterId String
+  clinicId    String
+  purpose     String
+  status      ConsentStatus        @default(ACTIVE)
+  startsAt    DateTime
+  expiresAt   DateTime
+  revokedAt   DateTime?
+  createdAt   DateTime             @default(now())
+  request     AccessRequest        @relation(fields: [requestId], references: [id], onDelete: Restrict)
+  patient     Patient              @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  requester   User                 @relation("GrantRequester", fields: [requesterId], references: [id], onDelete: Restrict)
+  clinic      Clinic               @relation(fields: [clinicId], references: [id], onDelete: Restrict)
+  records     ConsentGrantRecord[]
+
+  @@index([patientId, status, expiresAt])
+  @@index([requesterId, clinicId, status])
+}
+
+model ConsentGrantRecord {
+  id       String        @id @default(cuid())
+  grantId  String
+  recordId String
+  grant    ConsentGrant  @relation(fields: [grantId], references: [id], onDelete: Cascade)
+  record   MedicalRecord @relation(fields: [recordId], references: [id], onDelete: Restrict)
+
+  @@unique([grantId, recordId])
+  @@index([recordId])
+}
+
+model AuditLog {
+  id            String         @id @default(cuid())
+  action        String
+  actorId       String?
+  patientId     String?
+  requestId     String?
+  details       String
+  correlationId String?
+  createdAt     DateTime       @default(now())
+  actor         User?          @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+  patient       Patient?       @relation(fields: [patientId], references: [id], onDelete: SetNull)
+  request       AccessRequest? @relation(fields: [requestId], references: [id], onDelete: SetNull)
+
+  @@index([patientId, createdAt])
+  @@index([actorId, createdAt])
+  @@index([action, createdAt])
+}
+
 model OutboxEvent {
-  id String @id @default(cuid())
+  id          String    @id @default(cuid())
   aggregateId String
-  eventType String
-  version Int
-  payload Json
-  status String @default("PENDING")
-  attempts Int @default(0)
-  createdAt DateTime @default(now())
+  eventType   String
+  version     Int
+  payload     Json
+  status      String    @default("PENDING")
+  attempts    Int       @default(0)
+  createdAt   DateTime  @default(now())
   publishedAt DateTime?
+
   @@index([status, createdAt])
 }
 
 model ConsumerInbox {
-  id String @id
+  id           String   @id
   consumerName String
-  processedAt DateTime @default(now())
+  processedAt  DateTime @default(now())
+
   @@unique([id, consumerName])
 }
 
 model RecordCorrection {
-  id String @id @default(cuid())
-  recordId String
-  newRecordId String
-  reason String
-  originalAuthorId String
-  correctingUserId String
-  approvingUserId String?
+  id                String        @id @default(cuid())
+  recordId          String
+  reason            String
+  originalAuthorId  String
+  correctingUserId  String
+  approvingUserId   String?
   previousVersionId String
-  createdAt DateTime @default(now())
+  newVersionId      String        @unique
+  createdAt         DateTime      @default(now())
+  record            MedicalRecord @relation(fields: [recordId], references: [id], onDelete: Restrict)
+  correctingUser    User          @relation("CorrectionActor", fields: [correctingUserId], references: [id], onDelete: Restrict)
+  originalAuthor    User          @relation("CorrectionAuthor", fields: [originalAuthorId], references: [id], onDelete: Restrict)
+  approvingUser     User?         @relation("CorrectionApprover", fields: [approvingUserId], references: [id], onDelete: Restrict)
+  previousVersion   RecordVersion @relation("CorrectionPrevious", fields: [previousVersionId], references: [id], onDelete: Restrict)
+  newVersion        RecordVersion @relation("CorrectionNew", fields: [newVersionId], references: [id], onDelete: Restrict)
+
   @@index([recordId, createdAt])
 }
 
 model ClinicalIncident {
-  id String @id @default(cuid())
-  recordId String
-  category String
-  description String
-  reporterId String
-  status String @default("OPEN")
-  liabilityAssigned Boolean @default(false)
-  resolvedAt DateTime?
-  createdAt DateTime @default(now())
+  id                String           @id @default(cuid())
+  recordId          String
+  category          IncidentCategory
+  severity          IncidentSeverity @default(MODERATE)
+  description       String
+  reporterId        String
+  status            IncidentStatus   @default(OPEN)
+  liabilityAssigned Boolean          @default(false)
+  resolutionNotes   String?
+  resolvedById      String?
+  resolvedAt        DateTime?
+  createdAt         DateTime         @default(now())
+  record            MedicalRecord    @relation(fields: [recordId], references: [id], onDelete: Restrict)
+  reporter          User             @relation("IncidentReporter", fields: [reporterId], references: [id], onDelete: Restrict)
+  resolvedBy        User?            @relation("IncidentResolver", fields: [resolvedById], references: [id], onDelete: Restrict)
+
   @@index([recordId, status])
+  @@index([status, severity, createdAt])
 }
