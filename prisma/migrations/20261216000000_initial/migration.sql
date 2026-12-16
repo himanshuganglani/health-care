@@ -1,0 +1,11 @@
+CREATE TABLE "Patient" (
+  "id" TEXT PRIMARY KEY,
+  "name" TEXT NOT NULL,
+  "age" INTEGER NOT NULL,
+  "location" TEXT NOT NULL,
+  "phoneHash" TEXT,
+  "abhaId" TEXT,
+  "createdAt" TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updatedAt" TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+ALTER TABLE "Patient" ADD COLUMN "email" TEXT;

@@ -1,0 +1,62 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: sehatlink
+      POSTGRES_USER: sehatlink
+      POSTGRES_PASSWORD: sehatlink
+    ports: ["5432:5432"]
+    volumes: [postgres-data:/var/lib/postgresql/data]
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+  kafka:
+    image: apache/kafka:3.8.1
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+    ports: ["9092:9092"]
+  minio:
+    image: minio/minio:RELEASE.2025-04-22T14-03-14Z
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: sehatlink
+      MINIO_ROOT_PASSWORD: sehatlink-secret
+    ports: ["9000:9000","9001:9001"]
+    volumes: [minio-data:/data]
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    environment:
+      DATABASE_URL: postgresql://sehatlink:sehatlink@postgres:5432/sehatlink
+      DEMO_SMS_INBOX: "true"
+    ports: ["4000:4000"]
+    depends_on: [postgres,redis,kafka,minio]
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:4000
+    ports: ["3000:3000"]
+    depends_on: [api]
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    volumes: ["./observability/prometheus.yml:/etc/prometheus/prometheus.yml"]
+    ports: ["9090:9090"]
+  grafana:
+    image: grafana/grafana:11.5.2
+    ports: ["3001:3000"]
+    volumes: [grafana-data:/var/lib/grafana]
+volumes:
+  postgres-data:
+  minio-data:
+  grafana-data:

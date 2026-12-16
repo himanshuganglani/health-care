@@ -1,0 +1,241 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id String @id @default(cuid())
+  username String @unique
+  passwordHash String
+  role String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  sessions Session[]
+  memberships ClinicMember[]
+  @@index([role])
+}
+
+model Session {
+  id String @id @default(cuid())
+  userId String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user User @relation(fields: [userId], references: [id])
+  @@index([userId])
+}
+
+model ClinicMember {
+  id String @id @default(cuid())
+  userId String
+  clinicId String
+  role String
+  status String @default("ACTIVE")
+  createdAt DateTime @default(now())
+  user User @relation(fields: [userId], references: [id])
+  clinic Clinic @relation(fields: [clinicId], references: [id])
+  @@unique([userId, clinicId])
+}
+
+model Clinic {
+  id String @id
+  name String
+  city String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  members ClinicMember[]
+  professionals HealthcareProfessional[]
+}
+
+model HealthcareProfessional {
+  id String @id @default(cuid())
+  clinicId String
+  name String
+  registrationNumber String @unique
+  status String @default("ACTIVE")
+  clinic Clinic @relation(fields: [clinicId], references: [id])
+  @@index([clinicId])
+}
+
+model Patient {
+  id String @id
+  name String
+  age Int
+  location String
+  email String?
+  emailVerified Boolean @default(false)
+  phoneHash String?
+  abhaId String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  records MedicalRecord[]
+  requests AccessRequest[]
+}
+
+model MedicalRecord {
+  id String @id @default(cuid())
+  patientId String
+  type String
+  title String
+  summary String
+  sensitivity String @default("GENERAL")
+  originalAuthorId String
+  clinicId String
+  currentStatus String @default("CURRENT")
+  currentVersionId String?
+  clinicianId String?
+  status String @default("ACTIVE")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  patient Patient @relation(fields: [patientId], references: [id])
+  versions RecordVersion[]
+  consentRecords ConsentGrantRecord[]
+  requestedRecords AccessRequestRecord[]
+  @@index([patientId, type])
+}
+
+model RecordVersion {
+  id String @id @default(cuid())
+  recordId String
+  version Int
+  contentHash String
+  title String
+  summary String
+  status String @default("SUPERSEDED")
+  originalAuthorId String
+  correctingUserId String?
+  correctionReason String?
+  previousVersionId String?
+  approvingUserId String?
+  createdAt DateTime @default(now())
+  record MedicalRecord @relation(fields: [recordId], references: [id])
+  @@unique([recordId, version])
+}
+
+model Consultation {
+  id String @id @default(cuid())
+  patientId String
+  clinicianId String
+  title String
+  summary String
+  createdAt DateTime @default(now())
+}
+
+model AccessRequest {
+  id String @id @default(cuid())
+  patientId String
+  requesterId String
+  clinicId String
+  purpose String
+  status String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  patient Patient @relation(fields: [patientId], references: [id])
+  records AccessRequestRecord[]
+  grants ConsentGrant[]
+  @@index([patientId, status])
+}
+
+model AccessRequestRecord {
+  id String @id @default(cuid())
+  requestId String
+  recordId String
+  request AccessRequest @relation(fields: [requestId], references: [id])
+  record MedicalRecord @relation(fields: [recordId], references: [id])
+  @@unique([requestId, recordId])
+}
+
+model PasswordlessLoginChallenge {
+  id String @id @default(cuid())
+  email String
+  otpHash String
+  expiresAt DateTime
+  attempts Int @default(0)
+  usedAt DateTime?
+  createdAt DateTime @default(now())
+  @@index([email, expiresAt])
+}
+
+model ConsentGrant {
+  id String @id @default(cuid())
+  requestId String
+  patientId String
+  requesterId String
+  clinicId String
+  status String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  request AccessRequest @relation(fields: [requestId], references: [id])
+  records ConsentGrantRecord[]
+  @@index([patientId, status])
+}
+
+model ConsentGrantRecord {
+  id String @id @default(cuid())
+  grantId String
+  recordId String
+  grant ConsentGrant @relation(fields: [grantId], references: [id])
+  record MedicalRecord @relation(fields: [recordId], references: [id])
+  @@unique([grantId, recordId])
+}
+
+model AuditLog {
+  id String @id @default(cuid())
+  action String
+  actorId String
+  patientId String?
+  details String
+  correlationId String?
+  createdAt DateTime @default(now())
+  @@index([patientId, createdAt])
+}
+
+model OutboxEvent {
+  id String @id @default(cuid())
+  aggregateId String
+  eventType String
+  version Int
+  payload Json
+  status String @default("PENDING")
+  attempts Int @default(0)
+  createdAt DateTime @default(now())
+  publishedAt DateTime?
+  @@index([status, createdAt])
+}
+
+model ConsumerInbox {
+  id String @id
+  consumerName String
+  processedAt DateTime @default(now())
+  @@unique([id, consumerName])
+}
+
+model RecordCorrection {
+  id String @id @default(cuid())
+  recordId String
+  newRecordId String
+  reason String
+  originalAuthorId String
+  correctingUserId String
+  approvingUserId String?
+  previousVersionId String
+  createdAt DateTime @default(now())
+  @@index([recordId, createdAt])
+}
+
+model ClinicalIncident {
+  id String @id @default(cuid())
+  recordId String
+  category String
+  description String
+  reporterId String
+  status String @default("OPEN")
+  liabilityAssigned Boolean @default(false)
+  resolvedAt DateTime?
+  createdAt DateTime @default(now())
+  @@index([recordId, status])
+}
