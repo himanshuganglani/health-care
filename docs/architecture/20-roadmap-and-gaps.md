@@ -11,8 +11,8 @@ Status distinguishes code and test evidence from production readiness. Mocked co
 | P0 | Clinical correction integrity | IMPLEMENTED_AND_TESTED | Real HTTP/PostgreSQL correction creates a new version, preserves original content, and denies another provider | Independent approval policy and notification worker |
 | P0 | Audit and privacy | PARTIALLY_IMPLEMENTED | Persisted minimized audit entries, patient-only audit routes | Append-only DB permissions, retention, full endpoint completeness review |
 | P1 | Doctor access request form | IMPLEMENTED | Purpose, categories, date range, duration, clinic membership | Specific record-request identifiers are not selected by doctor; patient chooses exact records |
-| P1 | Patient consent review | IMPLEMENTED_AND_TESTED (mocked) | Request identity/scope/duration, select all or chosen records, approve/reject/revoke | Browser accessibility/E2E testing |
-| P1 | Patient timeline and correction history | IMPLEMENTED | Patient-owned timeline, correction history and report-error action | Live DB and UX verification |
+| P1 | Patient consent review | IMPLEMENTED_AND_TESTED | Request identity/scope/duration, patient-selected records, approval/rejection/revocation; PostgreSQL-backed HTTP coverage | Browser accessibility/E2E testing |
+| P1 | Patient timeline and correction history | IMPLEMENTED | Patient-owned timeline and correction history; timeline route exercised against PostgreSQL | Browser UX/accessibility and correction-history UI verification |
 | P1 | Email OTP login | PARTIALLY_IMPLEMENTED | Separate DB challenge, HMAC, expiry, attempt/send limits, demo and configurable HTTP adapter | Real provider credentials/delivery test; no SMS provider |
 | P1 | Consent request notifications | PARTIALLY_IMPLEMENTED | Verified-email direct send attempt with explicit provider status; in-app request visible | Demo does not send; approval/revoke/correction outbox dispatcher and retries absent |
 | P1 | Incident lifecycle | PARTIALLY_IMPLEMENTED | Distinct incident types, reporting, responsible-provider resolution, audit | Investigation assignment, patient status view, notifications and independent review |
