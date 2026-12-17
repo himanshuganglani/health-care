@@ -31,7 +31,7 @@ This package describes the repository at the time of inspection. It distinguishe
 
 ## System overview
 
-SehatLink is a single-repository prototype: Next.js portals, one NestJS API, and PostgreSQL persistence through Prisma. The API uses cookie-backed sessions, persisted clinic memberships, patient-selected consent grants, immutable clinical versions, and audit events. See [service architecture](05-service-architecture.md) and [infrastructure](13-infrastructure-and-deployment.md).
+SehatLink is a single-repository prototype: Next.js portals, one NestJS API, and PostgreSQL persistence through Prisma. The API uses cookie-backed sessions, persisted clinic memberships, patient-selected consent grants, immutable clinical versions, and audit events. A fresh PostgreSQL database has been migrated and seeded, and HTTP authorization tests run against PostgreSQL when `TEST_DATABASE_URL` is set. See [service architecture](05-service-architecture.md) and [infrastructure](13-infrastructure-and-deployment.md).
 
 Redis, Kafka, MinIO, and Kubernetes remain scaffolding; the API does not connect to them. Email delivery is demo-only by default and requires an explicitly configured provider for production. The initial migration and seed ran successfully in the local Compose stack, and a scripted login-to-revoke workflow passed through the Next.js proxy. This does not replace automated browser or production-readiness testing.
 
@@ -45,7 +45,7 @@ The prototype has an executable local flow, not a production healthcare platform
 - **DESIGNED_NOT_IMPLEMENTED** — documented as a recommendation or target.
 - **NOT_IMPLEMENTED** — no supporting executable code found.
 
-The labels describe this repository, not regulatory, clinical, or operational readiness. Important remaining gaps include unverified live PostgreSQL operation, no outbox dispatcher, no SMS provider, no independent correction-approval policy, and no external ABDM/FHIR connection.
+The labels describe this repository, not regulatory, clinical, or operational readiness. Important remaining gaps include API-container restart-persistence verification, no outbox dispatcher, no SMS provider, no independent correction-approval policy, and no external ABDM/FHIR connection.
 
 ## How to read this package
 

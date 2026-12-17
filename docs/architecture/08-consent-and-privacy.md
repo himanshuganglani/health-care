@@ -76,7 +76,7 @@ Outbox events for approval, revocation, and clinical correction are stored trans
 
 ## Remaining privacy limitations
 
-- The local Compose migration/seed and a scripted request/approval/read/revoke flow passed against PostgreSQL. There is still no automated database integration suite or multi-process/concurrent revocation test; controller tests also use mocked Prisma persistence.
+- A clean isolated PostgreSQL database was migrated and seeded, and `tests/api.integration.test.ts` now covers HTTP request, patient-selected approval, exact record reads, sensitive-record exclusion, inactive/cross-clinic membership, and immediate revocation against the database. Unit/controller tests still use mocked Prisma for additional expiry and policy cases; no multi-process/concurrent revocation test exists.
 - Mobile/SMS notification, notification retries/dispatcher, and clinic-specific non-doctor authorization policies need additional implementation.
 - Data already downloaded by an authorized recipient cannot be recalled.
 - The demo UI uses a seeded patient record set and does not provide production identity proofing or operational incident response.

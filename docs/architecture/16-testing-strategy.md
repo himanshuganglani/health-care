@@ -7,7 +7,7 @@
 | `tests/consent.test.ts` | Consent policy, sensitive categories, expiry/revocation, OTP-not-consent, and correction helper behavior |
 | `tests/backend-security.test.ts` | Session guard rejects demo identity headers; controller tests for no grant, approved exact records, sensitive record selection, clinic mismatch, expiry/revocation, OTP/session separation, correction versioning and author checks |
 | `tests/patient-search.test.ts` | ID/full-name lookup, case/whitespace, duplicate names, blank/partial/unknown query |
-| PostgreSQL integration | Not available; controller tests mock Prisma |
+| `tests/api.integration.test.ts` | Opt-in real HTTP/PostgreSQL tests for auth, patient ownership, minimal search, no-consent denial, exact consent scope, sensitive-record exclusion, cross-clinic and inactive membership, immediate revocation, correction immutability/authorization, and incident authorization |
 | Browser end-to-end | No browser automation suite |
 | Provider/outbox integration | No real email, SMS, or outbox-dispatcher tests |
 
@@ -20,25 +20,27 @@ npm run build:api
 npm run build
 ```
 
-In the current workspace, 3 Jest suites / 26 tests passed, TypeScript typecheck passed, API compilation passed, and the Next.js production build passed. Prisma schema validation and client generation passed. Docker Compose built and started locally; migration and seed completed, API readiness returned 200, and a manual HTTP flow through the web proxy verified login, identity-only search, patient-selected grant, scoped read, and immediate revocation. This is not an automated integration or browser test; restart persistence and real provider delivery remain untested.
+In the current workspace, `npm test` passed 4 suites / 30 tests with `TEST_DATABASE_URL` set to the isolated PostgreSQL database. `npm run typecheck`, `npm run build:api`, and `npm run build` passed. A fresh PostgreSQL migration and seed succeeded; `prisma migrate status`, `prisma validate`, and `docker compose config` passed.
 
-The Jest controller tests call application methods with mocked Prisma models. A separate local HTTP smoke flow exercised a real PostgreSQL database and cookie proxy, but does not establish broad PostgreSQL constraints/transaction behavior or production deployment readiness.
+The controller tests call application methods with mocked Prisma models; the new HTTP suite uses real PostgreSQL persistence and real session cookies. It is opt-in and must target a dedicated test database that has been migrated and seeded. It does not establish API-container restart persistence, concurrent/multi-process revocation, production deployment readiness, or real provider delivery.
 
 ## Requirement traceability
 
 | Requirement | Test evidence | Important limitation |
 |---|---|---|
-| Doctor denied before consent | Controller test for absent grant | Mocked Prisma; no live DB |
-| OTP does not grant consent | Passwordless verification test asserts no consent grant is created | Does not exercise browser HTTP cookie flow |
-| Doctor reads only approved records | Controller test uses exact grant record | Mocked database relation |
-| Sensitive record requires explicit selection | Patient approval test persists selected HIV-related ID; shared-read test checks exact grant | No browser test of warning/accessibility |
-| Cross-clinic grant denial | Controller test rejects missing membership for grant clinic | Membership rows mocked |
-| Expired consent denies access | Controller test asserts denial and expiry update | No real transaction |
-| Revoked consent denies subsequent read | Controller test denies revoked grant and verifies no cache read | API currently has no Redis read path |
-| Original record preserved | Correction controller test checks prior content and new version creation | Persistence transaction mocked |
-| Other provider cannot amend | Controller authorization test | No HTTP role/session matrix |
-| Patient search does not return records | Search helper plus API design | No end-to-end request test |
+| Doctor denied before consent | HTTP test reads a pending request and receives denial | Real Nest HTTP and PostgreSQL |
+| OTP does not grant consent | Passwordless login HTTP test verifies grant count is unchanged | Real challenge/session persistence; no consent OTP endpoint exists |
+| Doctor reads only approved records | HTTP test approves one of multiple requested categories and reads only that exact record | Real PostgreSQL grant and record joins |
+| Sensitive record remains hidden unless selected | HTTP response excludes the HIV-related seed record when it was not patient-selected | Real PostgreSQL and HTTP |
+| Cross-clinic grant denial | HTTP test uses a doctor with membership only in another clinic | Real membership rows |
+| Inactive membership denial | HTTP test suspends the grant-clinic membership and verifies read/request denial | Real membership update |
+| Expired consent denies access | Controller/policy tests assert denial and expiry update | Mocked Prisma; no live expiry integration case |
+| Revoked consent denies subsequent read | HTTP test retries immediately after revocation | Real PostgreSQL; no Redis path exists |
+| Original record preserved | HTTP test checks both stored versions and prior content after correction | Real PostgreSQL transaction path |
+| Other provider cannot amend | HTTP test rejects a different provider's correction | Real session, membership, and record author |
+| Incident authorization | HTTP test allows patient report and restricts resolution to responsible provider | Real PostgreSQL |
+| Patient search does not return records | HTTP test asserts doctor response is only ID/name | Real HTTP response shape |
 
 ## Next validation work
 
-Before any production-readiness claim, add a disposable PostgreSQL integration suite that applies migrations, seeds data, authenticates sessions through HTTP, creates/approves/revokes consent, checks immediate post-revocation reads, corrects records, and verifies persistence after API restart. Also test concurrent OTP use, OTP send limits, provider failure/confirmation, outbox retry behavior, and browser request/approval/revocation.
+Before any production-readiness claim, verify API-container restart persistence against the running Compose stack and add concurrent/multi-process revocation tests. Also test concurrent OTP use, provider failure/confirmation, outbox retry behavior, and browser request/approval/revocation. Use only a dedicated test database for the current integration suite; never run its migration/seed against the demo database.

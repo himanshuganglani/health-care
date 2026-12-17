@@ -33,4 +33,4 @@ The responsible provider may mark an incident `RESOLVED` or `DISMISSED` with res
 
 ## Provenance and remaining limits
 
-Records carry original author, clinic, current version, and timestamp. Corrections persist the author/corrector/reason/previous version/new version. The database migration is schema-valid but has not been applied to a live PostgreSQL instance in this workspace. Controller tests use mocked Prisma persistence; they do not prove physical-database behavior or regulatory compliance.
+Records carry original author, clinic, current version, and timestamp. Corrections persist the author/corrector/reason/previous version/new version. A PostgreSQL-backed HTTP test creates a record, verifies another provider is denied correction, and confirms the original version remains intact after the responsible author creates a correction. The same suite verifies patient incident creation and restricts incident resolution to the responsible provider. This is prototype evidence, not proof of regulatory compliance, clinical governance, or independent approval.

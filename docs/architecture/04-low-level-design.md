@@ -40,6 +40,8 @@ Record creation creates a `MedicalRecord`, first `RecordVersion`, current-versio
 
 Controllers use inline body types plus explicit checks; no global class-validator pipe is installed. NestJS exceptions return HTTP errors. The email adapter distinguishes demo-only from provider-confirmed delivery. Provider failure is surfaced in request notification status; other external notification delivery is not implemented.
 
+`tests/api.integration.test.ts` starts the Nest application against a dedicated PostgreSQL database and exercises authenticated HTTP requests, patient ownership, minimal doctor search, consent scope and revocation, inactive/cross-clinic membership, immutable correction versions, and incident authorization. It is opt-in via `TEST_DATABASE_URL`; it must point to a dedicated test database that has been migrated and seeded.
+
 ## Runtime and dependencies
 
 The API uses NestJS/Express, Prisma/PostgreSQL, bcryptjs, Node `crypto`, Helmet, Swagger, and prom-client. Redis, KafkaJS, and MinIO dependencies are not instantiated in runtime code. See [API documentation](07-api-documentation.md) and [service architecture](05-service-architecture.md).

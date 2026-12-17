@@ -4,7 +4,7 @@
 
 The API uses `PrismaService` with Prisma's PostgreSQL adapter. Core users, sessions, memberships, patients, records and versions, access requests/grants, audit events, corrections, incidents, OTP challenges, rate limits, and outbox events are persisted in PostgreSQL. Redis is not used as a consent authority or record cache.
 
-`prisma.config.ts` reads `DATABASE_URL`; the initial migration under `prisma/migrations/20261217000000_initial/` is generated from the current Prisma schema. Docker Compose waits for PostgreSQL, runs `prisma migrate deploy`, then runs the idempotent demo seed. Migration and seed execution succeeded locally; persistence across a container restart has not been tested.
+`prisma.config.ts` reads `DATABASE_URL`; the initial migration under `prisma/migrations/20261217000000_initial/` is generated from the current Prisma schema. Docker Compose waits for PostgreSQL, runs `prisma migrate deploy`, then runs the idempotent demo seed. A clean, isolated PostgreSQL database was migrated and seeded successfully; the PostgreSQL-backed HTTP suite exercised persisted records, access requests, consent grants, correction versions, and incident state. Persistence across an API-container restart has not yet been verified.
 
 ## Prisma entities
 
@@ -59,11 +59,11 @@ The current request flow records the requested category/date scope; patient appr
 |---|---|---|
 | `prisma.config.ts` | Prisma 7 datasource URL and seed command | Configured |
 | `prisma/migrations/migration_lock.toml` | PostgreSQL provider declaration | Present |
-| `prisma/migrations/20261217000000_initial/migration.sql` | Complete initial schema from Prisma | Generated; PostgreSQL execution not verified |
-| `prisma/seed.ts` | Fictional accounts, clinic memberships, patient, sample records and initial versions | Idempotent code; execution not verified |
+| `prisma/migrations/20261217000000_initial/migration.sql` | Complete initial schema from Prisma | Applied successfully to a fresh isolated PostgreSQL database; migration status is up to date |
+| `prisma/seed.ts` | Fictional accounts, clinic memberships, patient, sample records and initial versions | Seed completed successfully against the isolated database |
 
 The sample patient is `SL-10024`; sample record content is fictional. Seed passwords are bcrypt-hashed. Seeding does not create access requests or consent grants.
 
 ## Operational limits
 
-No PostgreSQL row-level security, production backup/restore process, retention job, dedicated migration CI, outbox dispatcher, or object-document storage integration is configured. Compose contains Redis/Kafka/MinIO services as scaffolding, but the API does not use them. Do not treat schema validation alone as proof that the migration was applied successfully.
+No PostgreSQL row-level security, production backup/restore process, retention job, dedicated migration CI, outbox dispatcher, or object-document storage integration is configured. Compose contains Redis/Kafka/MinIO services as scaffolding, but the API does not use them. The integration database is separate from the running demo database; do not point test setup at data that must be preserved.

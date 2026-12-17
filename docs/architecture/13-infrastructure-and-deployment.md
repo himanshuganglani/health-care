@@ -41,6 +41,6 @@ The Kubernetes manifests are not updated to include PostgreSQL, migration jobs, 
 
 ## Validation status and operational gaps
 
-The local Compose images built; PostgreSQL migration and seed completed; API readiness returned 200; and login plus a scripted consent/revoke flow passed through the web-to-API route. A separate Next.js dev server on port 3000 also successfully proxied login. Automated browser testing, container restart persistence, and production deployment have not been verified.
+Compose configuration was validated and the local web, API, and PostgreSQL services were running. A separate fresh PostgreSQL database successfully applied the migration and demo seed; the PostgreSQL-backed HTTP suite passed. The existing Compose API/web proxy has previously returned successful login and consent-flow responses. The attempted API-container restart/persistence check was interrupted before results were captured, so restart persistence is not verified. Automated browser testing and production deployment have not been verified.
 
 Production deployment still needs TLS and origin policy, secret manager integration, backups/restore tests, production database credentials/roles, migration rollout strategy, background outbox dispatch, alerting, and a verified deployment topology. Only fictional seed data is suitable for the current prototype.

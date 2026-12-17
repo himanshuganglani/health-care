@@ -4,11 +4,11 @@ Status distinguishes code and test evidence from production readiness. Mocked co
 
 | Priority | Feature | Status | Current evidence | Remaining gap |
 |---|---|---|---|---|
-| P0 | Authenticated API sessions | IMPLEMENTED_AND_TESTED (mocked) | Hashed opaque cookie sessions, global session guard, logout/revocation; `tests/backend-security.test.ts` | Live HTTP/PostgreSQL test, general password-login rate limit, production deployment review |
-| P0 | Patient and clinic authorization | IMPLEMENTED_AND_TESTED (mocked) | Patient-owned timeline, minimal doctor lookup, active clinic/professional membership | Real DB cross-tenant matrix and identity proofing |
-| P0 | Durable consent and revocation | IMPLEMENTED_AND_TESTED (mocked) | Transactional patient-selected exact records, current DB grant checked per read | Execute migrations and prove immediate revoke across multiple API processes |
-| P0 | Database migration/seed | IMPLEMENTED_NOT_TESTED against DB | Prisma 7 schema validates; generated initial migration; idempotent demo seed | Run migration/seed against PostgreSQL and test restart persistence |
-| P0 | Clinical correction integrity | IMPLEMENTED_AND_TESTED (mocked) | Persisted version/correction code creates a new version and preserves prior content | Independent approval policy, live DB transaction test, notification worker |
+| P0 | Authenticated API sessions | IMPLEMENTED_AND_TESTED | Hashed opaque cookie sessions and global guard; mocked guard test plus HTTP session/ownership integration cases | General password-login rate limit, production deployment review |
+| P0 | Patient and clinic authorization | IMPLEMENTED_AND_TESTED | Patient-owned timeline, minimal doctor lookup, active clinic/professional membership; real HTTP/PostgreSQL role and IDOR checks | Full route matrix, identity proofing |
+| P0 | Durable consent and revocation | IMPLEMENTED_AND_TESTED | Transactional patient-selected exact records, grant checked on each PostgreSQL read; HTTP tests cover scope, inactive/cross-clinic membership, and immediate revocation | Concurrent/multi-process revocation test |
+| P0 | Database migration/seed | IMPLEMENTED_AND_TESTED | Fresh isolated PostgreSQL migration and seed; migration status up to date; DB-backed HTTP tests | API-container restart persistence and production backup/restore |
+| P0 | Clinical correction integrity | IMPLEMENTED_AND_TESTED | Real HTTP/PostgreSQL correction creates a new version, preserves original content, and denies another provider | Independent approval policy and notification worker |
 | P0 | Audit and privacy | PARTIALLY_IMPLEMENTED | Persisted minimized audit entries, patient-only audit routes | Append-only DB permissions, retention, full endpoint completeness review |
 | P1 | Doctor access request form | IMPLEMENTED | Purpose, categories, date range, duration, clinic membership | Specific record-request identifiers are not selected by doctor; patient chooses exact records |
 | P1 | Patient consent review | IMPLEMENTED_AND_TESTED (mocked) | Request identity/scope/duration, select all or chosen records, approve/reject/revoke | Browser accessibility/E2E testing |
@@ -25,7 +25,7 @@ Status distinguishes code and test evidence from production readiness. Mocked co
 
 ## Recommended sequencing
 
-1. Run generated migrations and seed against a disposable PostgreSQL instance; add real HTTP/database tests and a restart test.
+1. Verify API-container restart persistence against the running Compose database; add concurrent/multi-process revocation coverage.
 2. Verify browser login, cookie handling, consent request/approval/revoke, correction, and role boundaries end-to-end.
 3. Implement an outbox dispatcher with verified delivery/retry state before claiming approval/revocation/correction notification.
 4. Define clinical approval and incident governance with qualified owners.

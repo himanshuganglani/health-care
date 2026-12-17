@@ -94,3 +94,5 @@ Production email requires `DEMO_EMAIL_INBOX=false`, `EMAIL_PROVIDER_URL`, `EMAIL
 Expected statuses include 400 for malformed scope/input, 401 for missing/invalid session or OTP, 403 for role/scope denial, 404 for absent patient/request/grant, 409 for ambiguous name or invalid state transition, and 429 for OTP limits. Not all edge cases have a shared error DTO.
 
 The API enforces OTP send/attempt limits but does not yet include a general HTTP rate limit, request idempotency keys, pagination, a background outbox dispatcher, or full OpenAPI DTO annotations. Treat Swagger as a development reference, not a versioned external contract.
+
+The opt-in HTTP integration suite at `tests/api.integration.test.ts` verifies missing-session denial, patient ownership, minimal doctor search, no access before approval, exact selected-record reads, sensitive-record exclusion when not selected, active/inactive and cross-clinic membership, immediate revocation, correction ownership/versioning, and incident-resolution authorization against PostgreSQL. It does not claim coverage of every request validation edge case or external provider.

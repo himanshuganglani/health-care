@@ -1,6 +1,6 @@
 # Threat Model and Risk Register
 
-This is a repository-grounded, high-level risk register, not a penetration test. The local PostgreSQL/Compose stack and a scripted consent flow were exercised; this does not establish production deployment security.
+This is a repository-grounded, high-level risk register, not a penetration test. A clean isolated PostgreSQL migration/seed and a PostgreSQL-backed HTTP authorization suite passed. API-container restart persistence, production deployment security, and concurrent revocation behavior are not established.
 
 | Threat | Existing mitigation | Residual risk / next step |
 |---|---|---|
@@ -16,7 +16,7 @@ This is a repository-grounded, high-level risk register, not a penetration test.
 | Incorrect incident liability | Incident categories remain separate; `liabilityAssigned` defaults false | No investigation queue, independent reviewer, recall workflow, or notification worker |
 | Notification failure or false delivery | Demo mode reports no delivery; production email requires provider confirmation; request notification status is surfaced; outbox persists other work | No outbox dispatcher/retry for approval/revoke/correction; no SMS adapter |
 | Malicious file upload | No upload route exists | Define quarantine, file type/size policy, malware scanning, encryption, and access controls before adding upload |
-| Data loss/disclosure | PostgreSQL is the runtime persistence authority; audit details avoid OTP/password/token/record content | Migration/seed passed locally; container restart behavior not tested; no backup/restore drills, retention policy, or production encryption review |
+| Data loss/disclosure | PostgreSQL is the runtime persistence authority; audit details avoid OTP/password/token/record content | Fresh migration/seed and DB-backed HTTP tests passed; API-container restart behavior not verified; no backup/restore drills, retention policy, or production encryption review |
 | API abuse / denial of service | OTP send and attempt limits; Helmet | No general HTTP rate limit, body-size budget, or load test |
 | Third-party event leakage | No Kafka client or broker event publishing | Keep event payloads minimized; define ACLs and schema policy before enabling Kafka |
 
