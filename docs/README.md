@@ -1,8 +1,20 @@
-# SehatLink Technical Documentation
+# SehatLink Product and Technical Documentation
 
-This package describes the implemented local prototype and its intended production evolution.
+## Problem and product context
 
-New to SehatLink? Read the [plain-language project guide](START-HERE.md) first.
+Healthcare information in India is fragmented across hospitals, clinics, diagnostic laboratories, pharmacies, individual providers, paper reports, and disconnected digital systems. Patients may have to carry records or repeat their medical history at each visit. When previous diagnoses, prescriptions, allergies, or investigation results are unavailable, continuity of care can suffer and tests may be repeated.
+
+Patients also need to know who can access their health information and for what purpose. Sensitive records require more careful sharing controls, while digital services must account for people with limited access to smartphones, email, reliable internet, or digital tools.
+
+**SehatLink — Your health records. Wherever you go.**
+
+SehatLink is a patient-controlled healthcare record-sharing prototype. It explores bringing consultations, prescriptions, diagnoses, and diagnostic reports into a patient timeline, then allowing providers to request access for a stated purpose and duration. Patients can approve or reject requests and choose the exact records to share. The intended approach is provider-specific, purpose-based, time-limited access, with additional protection for sensitive information and traceable clinical record versions.
+
+The product vision is for a patient's medical history to remain accessible to them wherever they receive care, without requiring providers to abandon their existing systems. Interoperability with existing healthcare systems and India's ABDM ecosystem is a future direction, not a claim of current integration.
+
+**Prototype status:** This project explores the problem and its technical feasibility. Real-world adoption, clinical impact, and integration requirements still require validation with patients and healthcare providers. The implementation and its limitations are described in the technical documentation below.
+
+New to SehatLink? Read the [plain-language project guide](START-HERE.md) or the [project README](../README.md).
 
 For the repository-grounded, expanded architecture package—including implementation statuses and source traceability—start with [Architecture documentation](architecture/00-index.md).
 
