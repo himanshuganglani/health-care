@@ -4,7 +4,7 @@
 
 The API uses `PrismaService` with Prisma's PostgreSQL adapter. Core users, sessions, memberships, patients, records and versions, access requests/grants, audit events, corrections, incidents, OTP challenges, rate limits, and outbox events are persisted in PostgreSQL. Redis is not used as a consent authority or record cache.
 
-`prisma.config.ts` reads `DATABASE_URL`; the initial migration under `prisma/migrations/20261217000000_initial/` is generated from the current Prisma schema. Docker Compose waits for PostgreSQL, runs `prisma migrate deploy`, then runs the idempotent demo seed. A clean, isolated PostgreSQL database was migrated and seeded successfully; the PostgreSQL-backed HTTP suite exercised persisted records, access requests, consent grants, correction versions, and incident state. Persistence across an API-container restart has not yet been verified.
+`prisma.config.ts` reads `DATABASE_URL`; the initial migration under `prisma/migrations/20261217000000_initial/` is generated from the current Prisma schema. Docker Compose waits for PostgreSQL, runs `prisma migrate deploy`, then runs the idempotent demo seed. A clean, isolated PostgreSQL database was migrated and seeded successfully; the PostgreSQL-backed HTTP suite exercised persisted records, access requests, consent grants, correction versions, and incident state. After one API-container restart, the existing patient timeline (four records) and revoked consent history remained available through the web proxy. This does not test database-container restart, backup/restore, or multi-process behavior.
 
 ## Prisma entities
 

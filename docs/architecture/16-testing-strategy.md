@@ -22,7 +22,7 @@ npm run build
 
 In the current workspace, `npm test` passed 4 suites / 30 tests with `TEST_DATABASE_URL` set to the isolated PostgreSQL database. `npm run typecheck`, `npm run build:api`, and `npm run build` passed. A fresh PostgreSQL migration and seed succeeded; `prisma migrate status`, `prisma validate`, and `docker compose config` passed.
 
-The controller tests call application methods with mocked Prisma models; the new HTTP suite uses real PostgreSQL persistence and real session cookies. It is opt-in and must target a dedicated test database that has been migrated and seeded. It does not establish API-container restart persistence, concurrent/multi-process revocation, production deployment readiness, or real provider delivery.
+The controller tests call application methods with mocked Prisma models; the new HTTP suite uses real PostgreSQL persistence and real session cookies. It is opt-in and must target a dedicated test database that has been migrated and seeded. A separate check confirmed patient/consent data remained accessible after one API-container restart. These checks do not establish database-container restart, concurrent/multi-process revocation, production deployment readiness, or real provider delivery.
 
 ## Requirement traceability
 
@@ -35,7 +35,7 @@ The controller tests call application methods with mocked Prisma models; the new
 | Cross-clinic grant denial | HTTP test uses a doctor with membership only in another clinic | Real membership rows |
 | Inactive membership denial | HTTP test suspends the grant-clinic membership and verifies read/request denial | Real membership update |
 | Expired consent denies access | Controller/policy tests assert denial and expiry update | Mocked Prisma; no live expiry integration case |
-| Revoked consent denies subsequent read | HTTP test retries immediately after revocation | Real PostgreSQL; no Redis path exists |
+| Revoked consent denies subsequent read | HTTP test retries immediately after revocation; existing revoked history also remains after an API restart | Real PostgreSQL; no Redis path exists |
 | Original record preserved | HTTP test checks both stored versions and prior content after correction | Real PostgreSQL transaction path |
 | Other provider cannot amend | HTTP test rejects a different provider's correction | Real session, membership, and record author |
 | Incident authorization | HTTP test allows patient report and restricts resolution to responsible provider | Real PostgreSQL |
@@ -43,4 +43,4 @@ The controller tests call application methods with mocked Prisma models; the new
 
 ## Next validation work
 
-Before any production-readiness claim, verify API-container restart persistence against the running Compose stack and add concurrent/multi-process revocation tests. Also test concurrent OTP use, provider failure/confirmation, outbox retry behavior, and browser request/approval/revocation. Use only a dedicated test database for the current integration suite; never run its migration/seed against the demo database.
+Before any production-readiness claim, add database-container restart/backup-restore and concurrent/multi-process revocation tests. Also test concurrent OTP use, provider failure/confirmation, outbox retry behavior, and browser request/approval/revocation. Use only a dedicated test database for the current integration suite; never run its migration/seed against the demo database.

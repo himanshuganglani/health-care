@@ -11,7 +11,7 @@ This table ties core architecture claims to current source and test evidence. A 
 | Access request binds provider and clinic from database | `POST /access-requests` and `requireMembership` in [`server/main.ts`](../../server/main.ts) | HTTP/PostgreSQL test verifies active and suspended membership behavior |
 | Explicit approval creates exact selected grant scope transactionally | `POST /access-requests/:id/approve` in [`server/main.ts`](../../server/main.ts) | DB-backed HTTP test approves one record from a wider requested scope |
 | Doctor record read rechecks persisted grant, clinic, purpose, expiry, scope and sensitivity | `authorizedSharedRecords` in [`server/main.ts`](../../server/main.ts); [`server/privacy.ts`](../../server/privacy.ts) | HTTP/PostgreSQL tests cover exact scope, sensitive exclusion, clinic membership and purpose; expiry also has mocked policy coverage |
-| Revocation blocks subsequent reads; no cache bypass | `POST /consents/:id/revoke`, `authorizedSharedRecords` in [`server/main.ts`](../../server/main.ts) | DB-backed HTTP test retries immediately after revocation; Redis is not used by runtime |
+| Revocation blocks subsequent reads; no cache bypass | `POST /consents/:id/revoke`, `authorizedSharedRecords` in [`server/main.ts`](../../server/main.ts) | DB-backed HTTP test retries immediately after revocation; revoked status remained available after one API-container restart; Redis is not used by runtime |
 | Login OTP is separate from consent and never grants it | `POST /auth/passwordless/*` in [`server/main.ts`](../../server/main.ts) | Controller test asserts OTP verification creates session, not a consent grant |
 | Email delivery is not claimed without provider confirmation | [`server/email.ts`](../../server/email.ts), request/login endpoints | No real provider credentials/test; demo status explicitly does not send |
 | Clinical correction preserves earlier content and adds a version | `POST /records/:id/correction-request` in [`server/main.ts`](../../server/main.ts), `RecordVersion`/`RecordCorrection` in Prisma schema | DB-backed HTTP test checks immutable prior content, new version, and denial for another provider |
@@ -22,7 +22,7 @@ This table ties core architecture claims to current source and test evidence. A 
 
 ## Important remaining gaps
 
-1. API-container restart persistence, multi-process revocation, and concurrent transaction behavior remain unverified.
+1. Database-container restart/backup-restore, multi-process revocation, and concurrent transaction behavior remain unverified; one API-container restart preserved existing patient and consent data.
 2. No automated browser end-to-end test covers portal rendering/accessibility.
 3. Approval, revocation, and correction outbox events have no background dispatcher; no SMS adapter exists.
 4. No separate clinical correction approver policy is configured.
@@ -31,4 +31,4 @@ This table ties core architecture claims to current source and test evidence. A 
 
 ## Validation snapshot
 
-The current validation completed successfully: `npm test` with `TEST_DATABASE_URL` (4 suites / 30 tests), `npm run typecheck`, `npm run build:api`, and `npm run build`. A clean isolated PostgreSQL database accepted the migration and seed; `prisma migrate status`, `prisma validate`, and `docker compose config` passed. The HTTP integration suite exercised login, patient ownership, consent approval, exact record access, revocation, corrections, and incident authorization against PostgreSQL. API-container restart persistence, production email, and automated browser testing remain unverified.
+The current validation completed successfully: `npm test` with `TEST_DATABASE_URL` (4 suites / 30 tests), `npm run typecheck`, `npm run build:api`, and `npm run build`. A clean isolated PostgreSQL database accepted the migration and seed; `prisma migrate status`, `prisma validate`, and `docker compose config` passed. The HTTP integration suite exercised login, patient ownership, consent approval, exact record access, revocation, corrections, and incident authorization against PostgreSQL. After one Compose API-container restart, readiness succeeded and patient timeline/consent history remained available through the web proxy. Database-container restart/backup-restore, production email, and automated browser testing remain unverified.

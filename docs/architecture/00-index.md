@@ -45,7 +45,7 @@ The prototype has an executable local flow, not a production healthcare platform
 - **DESIGNED_NOT_IMPLEMENTED** — documented as a recommendation or target.
 - **NOT_IMPLEMENTED** — no supporting executable code found.
 
-The labels describe this repository, not regulatory, clinical, or operational readiness. Important remaining gaps include API-container restart-persistence verification, no outbox dispatcher, no SMS provider, no independent correction-approval policy, and no external ABDM/FHIR connection.
+The labels describe this repository, not regulatory, clinical, or operational readiness. Important remaining gaps include no outbox dispatcher, no SMS provider, no independent correction-approval policy, and no external ABDM/FHIR connection.
 
 ## How to read this package
 
