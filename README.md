@@ -1,8 +1,33 @@
 # SehatLink
 
-SehatLink is a patient-controlled healthcare interoperability prototype for India. It includes patient, doctor, clinic and laboratory portals, a NestJS API, PostgreSQL persistence through Prisma, and explicit patient approval for record sharing.
+SehatLink is a patient-controlled healthcare record-sharing prototype for India. It includes patient, doctor, clinic and laboratory portals, a NestJS API, PostgreSQL persistence through Prisma, and explicit patient approval for record sharing.
 
 New to the project? Start with the [plain-language project guide](docs/START-HERE.md).
+
+## The problem
+
+Healthcare information in India is spread across hospitals, clinics, diagnostic laboratories, pharmacies, individual providers, and paper-based workflows. Patients may have to carry printed reports or explain their history at each new visit. When previous diagnoses, prescriptions, allergies, or test results are unavailable, continuity of care can suffer and investigations may be repeated.
+
+Patients also need visibility and control over who can access their health information, especially sensitive records. Digital services must account for people with limited access to smartphones, email, reliable internet, or digital tools. Meanwhile, smaller providers often use disconnected systems or paper records, making information exchange difficult.
+
+## Proposed solution
+
+**SehatLink — Your health records. Wherever you go.**
+
+SehatLink aims to give patients a unified view of their medical records and control over sharing them with healthcare providers. The prototype explores how to:
+
+- Bring consultations, prescriptions, diagnoses, and diagnostic reports into a patient health timeline.
+- Let providers request access for a stated purpose and duration.
+- Let patients approve or reject requests and choose the exact records to share.
+- Enforce provider-specific, purpose-based, time-limited access, with additional protection for sensitive information.
+- Maintain clinical record versions and an audit history.
+- Support future interoperability with existing healthcare systems and India's ABDM ecosystem.
+
+## Product vision and status
+
+A patient's medical history should remain accessible to them, independent of where they receive healthcare. SehatLink aims to make that information more portable, accessible, secure, and patient-controlled without requiring providers to abandon their existing systems.
+
+SehatLink is currently a prototype exploring the problem and its technical feasibility. Real-world adoption, clinical impact, and integration requirements still need validation with patients and healthcare providers.
 
 ## Quick start
 
@@ -59,6 +84,6 @@ npm run build
 npm run build:api
 ```
 
-PostgreSQL integration and Docker runtime checks require a running database/engine. Tests in this repository exercise the API controller and session guard with mocked persistence; they do not replace a PostgreSQL integration test.
+The PostgreSQL-backed HTTP integration suite runs when `TEST_DATABASE_URL` points to a dedicated database that has been migrated and seeded. Keep it separate from demo or other data you need to preserve. Without that variable, Jest runs the unit and mocked-controller suites only.
 
 Full documentation is in [`docs/README.md`](docs/README.md).
